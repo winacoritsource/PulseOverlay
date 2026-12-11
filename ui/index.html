@@ -1,0 +1,697 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseOverlay</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="root" class="stage" data-snap="top-center" data-preset="island">
+    <div id="anchorGroup" class="anchor-group">
+      <!-- Main Music Card -->
+      <div id="overlayCard" class="overlay-card is-idle is-empty" tabindex="-1">
+        <div class="ambient-bg" id="ambientBg"></div>
+        <div class="glass-sheen"></div>
+
+        <!-- Compact / Idle View -->
+        <div class="compact-row" id="compactRow">
+          <div class="art-wrap compact-art-wrap" id="compactArtWrap">
+            <img id="compactArt" class="art-img" alt="" />
+            <div class="art-placeholder" id="compactArtPlaceholder">♪</div>
+            <div class="vinyl-hole"></div>
+            <div class="beat-ring" id="beatRing"></div>
+          </div>
+
+          <div class="compact-meta" id="compactMeta">
+            <div class="compact-title" id="compactTitle">Ожидание музыки…</div>
+            <div class="compact-sub" id="compactSub">Яндекс Музыка, YouTube Music, Spotify</div>
+          </div>
+
+          <div class="viz-wrap" id="compactVizWrap">
+            <canvas id="vizCanvas" width="84" height="28"></canvas>
+          </div>
+        </div>
+
+        <!-- Idle Bottom Progress Hairline (GPU transform scaleX) -->
+        <div class="idle-progress-track" id="idleProgressTrack">
+          <div class="idle-progress-fill" id="idleProgressFill"></div>
+        </div>
+
+        <!-- Expanded / Hover View -->
+        <div class="expanded-body" id="expandedBody">
+          <div class="exp-top">
+            <div class="art-wrap exp-art-wrap" id="expArtWrap">
+              <img id="expArt" class="art-img" alt="" />
+              <div class="art-placeholder" id="expArtPlaceholder">♪</div>
+              <div class="vinyl-hole large"></div>
+            </div>
+
+            <div class="exp-info">
+              <div class="exp-badges">
+                <span class="platform-badge" id="platformBadge">
+                  <span class="platform-dot" id="platformDot"></span>
+                  <span id="platformLabel">Нет источника</span>
+                </span>
+                <span class="playlist-pill hidden" id="playlistBadge"></span>
+
+                <div class="header-actions">
+                  <button class="icon-mini-btn" id="btnDrawerQueue" title="Очередь и плейлисты">♫</button>
+                  <button class="icon-mini-btn" id="btnDrawerJam" title="Джем-комната и FRP">
+                    <span class="jam-dot hidden" id="jamLiveDot"></span>
+                    <span>⚡</span>
+                  </button>
+                  <button class="icon-mini-btn" id="btnDrawerEq" title="Эквалайзер">🎛</button>
+                  <button class="icon-mini-btn" id="btnDrawerShazam" title="Шазам (распознать трек)">🔍</button>
+                  <button class="icon-mini-btn" id="btnDrawerSubs" title="Субтитры с сайтов / синхронизация">💬</button>
+                  <button class="icon-mini-btn" id="btnPin" title="Закрепить раскрытым">📌</button>
+                  <button class="icon-mini-btn" id="btnOpenSettings" title="Настройки">⚙</button>
+                  <button class="icon-mini-btn" id="btnHide" title="Скрыть">✕</button>
+                </div>
+              </div>
+
+              <div class="marquee-wrap" id="marqueeWrap">
+                <div class="exp-title" id="expTitle">Ожидание воспроизведения</div>
+              </div>
+              <div class="exp-artist" id="expArtist">Запустите трек на любой площадке</div>
+              <div class="exp-album" id="expAlbum"></div>
+            </div>
+          </div>
+
+          <!-- Interactive Seekbar (GPU transform) -->
+          <div class="seek-row">
+            <span class="time-label" id="timeCurrent">0:00</span>
+            <div class="seekbar" id="seekBar">
+              <div class="seekbar-bg"></div>
+              <div class="seekbar-fill" id="seekFill"></div>
+              <div class="seekbar-thumb" id="seekThumb"></div>
+            </div>
+            <span class="time-label right" id="timeDuration">0:00</span>
+          </div>
+
+          <!-- Transport + Inline Volume Control -->
+          <div class="controls-row">
+            <div class="transport-group">
+              <button class="ctrl-btn" id="btnPrev" title="Предыдущий трек">
+                <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+              </button>
+              <button class="ctrl-btn primary" id="btnPlayPause" title="Пауза / Воспроизведение">
+                <svg id="iconPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                <svg id="iconPause" class="hidden" viewBox="0 0 24 24"><path d="M6 19h4V5H6zm8-14v14h4V5z"/></svg>
+              </button>
+              <button class="ctrl-btn" id="btnNext" title="Следующий трек">
+                <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+              </button>
+
+              <div class="sync-nudge hidden" id="syncNudge">
+                <button class="nudge-btn" id="btnOffsetMinus" title="Сдвинуть субтитры раньше (-0.2с)">−0.2с</button>
+                <button class="nudge-btn" id="btnOffsetPlus" title="Сдвинуть субтитры позже (+0.2с)">+0.2с</button>
+              </div>
+            </div>
+
+            <div class="volume-control" id="volumeControl">
+              <button class="vol-mute-btn" id="btnMute" title="Выкл/вкл звук">
+                <svg id="volIconHigh" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                <svg id="volIconMuted" class="hidden" viewBox="0 0 24 24"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+              </button>
+              <input type="range" id="volSlider" class="vol-slider" min="0" max="100" step="1" value="100" title="Громкость" />
+              <span class="vol-pct" id="volPct">100%</span>
+            </div>
+          </div>
+
+          <canvas id="expWaveCanvas" class="exp-wave-canvas" width="440" height="22"></canvas>
+        </div>
+      </div>
+
+      <!-- Attached Lyrics Box -->
+      <div id="lyricsAttachedSlot" class="lyrics-slot-attached"></div>
+
+      <!-- Unified Multi-Tool Drawer -->
+      <div id="drawerPanel" class="drawer-panel hidden">
+        <div class="drawer-header">
+          <div class="drawer-tabs">
+            <button class="tab-btn active" data-dtab="queue">Очередь</button>
+            <button class="tab-btn" data-dtab="jam">Джем</button>
+            <button class="tab-btn" data-dtab="eq">Эквалайзер</button>
+            <button class="tab-btn" data-dtab="shazam">Шазам</button>
+            <button class="tab-btn" data-dtab="subs">Субтитры+</button>
+            <button class="tab-btn" data-dtab="sources">Плееры</button>
+          </div>
+          <button class="icon-mini-btn" id="btnCloseDrawer">✕</button>
+        </div>
+
+        <!-- Tab: Queue / Playlists -->
+        <div class="drawer-body" id="dtab-queue">
+          <div class="quick-launch-row">
+            <button class="launch-pill" data-plat="ytmusic" data-url="https://music.youtube.com" title="1 клик — продолжить с последнего места, 2 клика — главная">YouTube Music</button>
+            <button class="launch-pill" data-plat="yandex" data-url="https://music.yandex.ru" title="1 клик — продолжить с последнего места, 2 клика — главная">Яндекс Музыка</button>
+            <button class="launch-pill" data-plat="youtube" data-url="https://www.youtube.com" title="1 клик — продолжить с последнего места, 2 клика — главная">YouTube</button>
+            <button class="launch-pill" data-plat="soundcloud" data-url="https://soundcloud.com" title="1 клик — продолжить с последнего места, 2 клика — главная">SoundCloud</button>
+            <button class="launch-pill" data-plat="spotify" data-url="https://open.spotify.com" title="1 клик — продолжить с последнего места, 2 клика — главная">Spotify</button>
+          </div>
+          <div class="input-row">
+            <input id="playlistUrlInput" type="text" placeholder="Ссылка на джем-плейлист YouTube / YouTube Music / Яндекс…" />
+            <button class="accent-btn" id="btnOpenPlaylistUrl">Открыть</button>
+          </div>
+          <div class="list-caption" id="queueCaption">Текущая очередь</div>
+          <div id="queueList" class="scroll-list"></div>
+        </div>
+
+        <!-- Tab: Jam Room + FRP / Cloudflare / SSH -->
+        <div class="drawer-body hidden" id="dtab-jam">
+          <div class="jam-explainer">
+            <b>Джем-комната</b> — совместное прослушивание с друзьями. Поддерживает проброс через ваш <b>FRP</b> (frpc), <b>Cloudflare</b> или <b>SSH</b>.
+          </div>
+          <div class="jam-status-card">
+            <div class="jam-status-line">
+              <span id="jamStatusTitle">Джем-комната не активна</span>
+              <span class="badge-pill" id="jamParticipantsBadge">0 чел.</span>
+            </div>
+            <div class="jam-actions-row">
+              <button class="accent-btn" id="btnHostJam">Создать Джем</button>
+              <button class="accent-btn hidden" id="btnStartFrpTunnel" title="Пробросить через ваш frpc.exe">🔌 Через FRP</button>
+              <button class="ghost-btn hidden" id="btnStartTunnel" title="Cloudflare Quick Tunnel">🌐 Cloudflare</button>
+              <button class="ghost-btn hidden" id="btnStartSshTunnel" title="Встроенный SSH туннель">SSH</button>
+              <button class="ghost-btn hidden" id="btnCopyJamUrl">Локальная</button>
+              <button class="danger-btn hidden" id="btnStopTunnel">Закрыть сеть</button>
+              <button class="danger-btn hidden" id="btnStopJam">Завершить</button>
+            </div>
+
+            <div class="tunnel-box hidden" id="tunnelBox">
+              <div class="tunnel-status" id="tunnelStatusText"></div>
+              <div class="tunnel-links hidden" id="tunnelLinks">
+                <div class="link-row">
+                  <span class="link-label">Друзьям (браузер):</span>
+                  <input type="text" readonly id="pubWebUrl" />
+                  <button class="ghost-btn" id="btnCopyPubWeb">Копировать</button>
+                </div>
+                <div class="link-row">
+                  <span class="link-label">Для PulseOverlay:</span>
+                  <input type="text" readonly id="pubWsUrl" />
+                  <button class="ghost-btn" id="btnCopyPubWs">Копировать</button>
+                </div>
+              </div>
+            </div>
+
+            <details class="frp-details">
+              <summary>Настройки FRP (frpc.exe / порт)</summary>
+              <div class="frp-grid">
+                <input type="text" id="cfgFrpExePath" placeholder="Путь к frpc.exe" />
+                <input type="text" id="cfgFrpConfigPath" placeholder="Путь к frpc.toml / .ini" />
+                <div class="input-row" style="margin:0">
+                  <input type="text" id="cfgFrpPublicHost" placeholder="Свой IP/домен (пусто = из frpc.toml)" />
+                  <input type="number" id="cfgFrpRemotePort" min="1" max="65535" class="short" placeholder="Порт" />
+                </div>
+              </div>
+            </details>
+
+            <div class="input-row compact">
+              <input id="jamRemoteUrlInput" type="text" placeholder="Подключиться к джему друга (http://... / https://... / ws://...)" />
+              <button class="ghost-btn" id="btnJoinJam">Войти</button>
+            </div>
+          </div>
+
+          <div class="input-row">
+            <input id="jamTrackUrlInput" type="text" placeholder="Ссылка на трек YouTube / Яндекс Музыки в очередь" />
+            <input id="jamTrackTitleInput" type="text" class="short" placeholder="Название" />
+            <button class="accent-btn" id="btnAddJamTrack">+</button>
+          </div>
+          <div id="jamQueueList" class="scroll-list"></div>
+        </div>
+
+        <!-- Tab: 5-Band Audio Equalizer -->
+        <div class="drawer-body hidden" id="dtab-eq">
+          <div class="eq-top">
+            <label class="eq-toggle-label">
+              <input type="checkbox" class="toggle" id="eqEnabled" />
+              <span>Эквалайзер</span>
+            </label>
+            <div class="eq-top-right">
+              <select id="eqPresetSelect" class="eq-preset-sel">
+                <option value="flat">Обычный (Flat)</option>
+                <option value="bass">Bass Boost</option>
+                <option value="electronic">Электроника</option>
+                <option value="rock">Рок</option>
+                <option value="vocal">Вокал / Чистый голос</option>
+                <option value="night">Ночной (мягкий)</option>
+                <option value="custom">Свой пресет</option>
+              </select>
+              <button class="ghost-btn eq-reset-btn" id="btnEqReset" title="Сбросить все полосы в 0 dB">Сброс</button>
+            </div>
+          </div>
+
+          <div class="eq-bands" id="eqBandsWrap">
+            <div class="eq-band eq-band-preamp">
+              <span class="eq-val-pill" id="eqValP">0 dB</span>
+              <div class="eq-fader" id="eqPreampFader" data-preamp="1" tabindex="0" role="slider" aria-label="Преамп" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0">
+                <div class="eq-scale"><span>+12</span><span>0</span><span>−12</span></div>
+                <div class="eq-rail">
+                  <div class="eq-zero-tick"></div>
+                  <div class="eq-fill-pos"></div>
+                  <div class="eq-fill-neg"></div>
+                  <div class="eq-thumb"></div>
+                </div>
+              </div>
+              <span class="eq-lbl">Преамп</span>
+            </div>
+            <div class="eq-band">
+              <span class="eq-val-pill" id="eqVal0">0 dB</span>
+              <div class="eq-fader eq-band-fader" data-band="0" tabindex="0" role="slider" aria-label="60 Гц" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0">
+                <div class="eq-rail"><div class="eq-zero-tick"></div><div class="eq-fill-pos"></div><div class="eq-fill-neg"></div><div class="eq-thumb"></div></div>
+              </div>
+              <span class="eq-lbl">60 Гц</span>
+            </div>
+            <div class="eq-band">
+              <span class="eq-val-pill" id="eqVal1">0 dB</span>
+              <div class="eq-fader eq-band-fader" data-band="1" tabindex="0" role="slider" aria-label="230 Гц" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0">
+                <div class="eq-rail"><div class="eq-zero-tick"></div><div class="eq-fill-pos"></div><div class="eq-fill-neg"></div><div class="eq-thumb"></div></div>
+              </div>
+              <span class="eq-lbl">230 Гц</span>
+            </div>
+            <div class="eq-band">
+              <span class="eq-val-pill" id="eqVal2">0 dB</span>
+              <div class="eq-fader eq-band-fader" data-band="2" tabindex="0" role="slider" aria-label="910 Гц" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0">
+                <div class="eq-rail"><div class="eq-zero-tick"></div><div class="eq-fill-pos"></div><div class="eq-fill-neg"></div><div class="eq-thumb"></div></div>
+              </div>
+              <span class="eq-lbl">910 Гц</span>
+            </div>
+            <div class="eq-band">
+              <span class="eq-val-pill" id="eqVal3">0 dB</span>
+              <div class="eq-fader eq-band-fader" data-band="3" tabindex="0" role="slider" aria-label="3.6 кГц" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0">
+                <div class="eq-rail"><div class="eq-zero-tick"></div><div class="eq-fill-pos"></div><div class="eq-fill-neg"></div><div class="eq-thumb"></div></div>
+              </div>
+              <span class="eq-lbl">3.6 кГц</span>
+            </div>
+            <div class="eq-band">
+              <span class="eq-val-pill" id="eqVal4">0 dB</span>
+              <div class="eq-fader eq-band-fader" data-band="4" tabindex="0" role="slider" aria-label="14 кГц" aria-valuemin="-12" aria-valuemax="12" aria-valuenow="0">
+                <div class="eq-rail"><div class="eq-zero-tick"></div><div class="eq-fill-pos"></div><div class="eq-fill-neg"></div><div class="eq-thumb"></div></div>
+              </div>
+              <span class="eq-lbl">14 кГц</span>
+            </div>
+          </div>
+          <div class="hint" style="text-align:center">Тяните ползунки, крутите колесо мыши или дважды кликните для сброса в <b>0 dB</b>.</div>
+        </div>
+
+        <!-- Tab: Shazam -->
+        <div class="drawer-body hidden" id="dtab-shazam">
+          <div class="shazam-box">
+            <button class="accent-btn shazam-btn" id="btnShazamStart">🎙 Распознать что сейчас играет (Shazam)</button>
+            <div class="hint" id="shazamStatus">Слушает звук системы (~5 сек) — работает даже без названия трека в плеере.</div>
+          </div>
+          <div id="shazamCard" class="shazam-card hidden">
+            <img id="shazamArt" alt="" />
+            <div class="shazam-meta">
+              <div class="shazam-title" id="shazamTitle"></div>
+              <div class="shazam-artist" id="shazamArtist"></div>
+              <div class="shazam-sub" id="shazamMetaSub"></div>
+              <div class="jam-actions-row" style="margin-top:8px">
+                <button class="accent-btn" id="btnShazamOpenYtm">Открыть в YTM</button>
+                <button class="ghost-btn" id="btnShazamLoadLyrics">Найти текст</button>
+                <button class="ghost-btn" id="btnShazamCopy">Копировать</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab: Subtitles+ (Custom URL, File, LRCLIB Search, Sync) -->
+        <div class="drawer-body hidden" id="dtab-subs">
+          <div class="field-row" style="margin-bottom:8px;padding:7px 10px;border-radius:11px;background:rgba(255,255,255,0.05)">
+            <div>
+              <label>Показывать субтитры</label>
+              <div class="hint">Включить или выключить отображение текста песен</div>
+            </div>
+            <input type="checkbox" class="toggle" id="drawerLyricsToggle" />
+          </div>
+          <div class="sync-toolbar">
+            <button class="accent-btn" id="btnSyncFirstLine" title="Привязать 1-ю строку текста к текущей секунде видео">⏱ Привязать к текущей сек</button>
+            <button class="nudge-btn" data-nudge="-0.5">−0.5с</button>
+            <button class="nudge-btn" data-nudge="-0.1">−0.1с</button>
+            <span class="sync-readout" id="subsOffsetReadout">0.0с</span>
+            <button class="nudge-btn" data-nudge="0.1">+0.1с</button>
+            <button class="nudge-btn" data-nudge="0.5">+0.5с</button>
+            <button class="nudge-btn" id="btnSubsOffsetReset">Сброс</button>
+          </div>
+
+          <div class="input-row">
+            <input id="subsUrlInput" type="text" placeholder="URL субтитров (.lrc, .srt, .vtt, .txt) или страницы с текстом" />
+            <button class="accent-btn" id="btnLoadSubsUrl">Загрузить</button>
+          </div>
+
+          <div class="input-row">
+            <input id="subsSearchInput" type="text" placeholder="Поиск другого варианта в базе LRCLIB (название / артист)" />
+            <button class="ghost-btn" id="btnSearchSubs">Найти</button>
+            <button class="ghost-btn" id="btnLoadSubsFile" title="Выбрать файл с диска">📁 Файл</button>
+          </div>
+
+          <div id="subsSearchList" class="scroll-list" style="max-height:115px"></div>
+
+          <details class="frp-details">
+            <summary>Вставить текст субтитров вручную (LRC / SRT / обычный текст)</summary>
+            <textarea id="subsRawText" class="subs-textarea" placeholder="[00:19.20] How am I meant to know what's real?"></textarea>
+            <button class="accent-btn" id="btnApplyRawSubs" style="margin-top:6px;width:100%">Применить текст к текущему треку</button>
+          </details>
+        </div>
+
+        <!-- Tab: Active Sources -->
+        <div class="drawer-body hidden" id="dtab-sources">
+          <div class="bridge-status-row">
+            <div>
+              <div class="bridge-title">Браузерное расширение-мост</div>
+              <div class="bridge-sub" id="extStatusText">Не подключено (базовый захват Windows активен)</div>
+            </div>
+            <button class="ghost-btn" id="btnCopyExtPath">Путь к расширению</button>
+          </div>
+          <div class="list-caption">Активные плееры в системе (клик — переключиться):</div>
+          <div id="sourcesList" class="scroll-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom-Screen Lyrics Slot -->
+    <div id="lyricsBottomSlot" class="lyrics-slot-bottom"></div>
+
+    <!-- Shared Lyrics Box -->
+    <div id="lyricsBox" class="lyrics-box hidden" data-anim="slide-blur">
+      <div id="lyricsLines" class="lyrics-lines"></div>
+    </div>
+
+    <!-- Volume OSD Pill -->
+    <div id="volumeOsd" class="volume-osd hidden">
+      <span class="vol-icon" id="volOsdIcon">🔊</span>
+      <div class="vol-bar"><div class="vol-fill" id="volFill"></div></div>
+      <span class="vol-text" id="volText">100%</span>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toastPill" class="toast-pill hidden"></div>
+
+    <!-- Full Settings Modal -->
+    <div id="settingsBackdrop" class="settings-backdrop hidden"></div>
+    <div id="settingsModal" class="settings-modal hidden">
+      <div class="settings-header">
+        <div class="settings-title">
+          <span class="logo-dot"></span>
+          <span>Настройки PulseOverlay</span>
+        </div>
+        <div class="settings-actions">
+          <button class="ghost-btn" id="btnResetSettings">Сброс</button>
+          <button class="icon-mini-btn" id="btnCloseSettings">✕</button>
+        </div>
+      </div>
+
+      <div class="settings-layout">
+        <div class="settings-nav">
+          <button class="snav-btn active" data-stab="look">🎨 Внешний вид</button>
+          <button class="snav-btn" data-stab="behavior">🎮 Окно и Игры</button>
+          <button class="snav-btn" data-stab="lyrics">💬 Субтитры</button>
+          <button class="snav-btn" data-stab="sources">🎧 Источники</button>
+          <button class="snav-btn" data-stab="system">⌨ Хоткеи</button>
+        </div>
+
+        <div class="settings-content">
+          <!-- Tab: Look & Animations -->
+          <div class="stab-pane" id="stab-look">
+            <div class="field-group">
+              <label>Стиль оверлея</label>
+              <div class="seg-grid" id="presetGrid">
+                <button class="seg-btn" data-val="island">Dynamic Island</button>
+                <button class="seg-btn" data-val="glass">Glass Card</button>
+                <button class="seg-btn" data-val="vinyl">Винил Неон</button>
+                <button class="seg-btn" data-val="minimal">Минимал</button>
+              </div>
+            </div>
+
+            <div class="field-row">
+              <label>Адаптивные цвета из обложки</label>
+              <input type="checkbox" class="toggle" id="cfgAdaptiveColors" />
+            </div>
+            <div class="field-row">
+              <label>Ручной акцентный цвет</label>
+              <input type="color" id="cfgAccentColor" value="#7c5cff" />
+            </div>
+
+            <div class="field-slider">
+              <div class="slider-head"><label>Прозрачность в покое</label><span id="valIdleOpacity">90%</span></div>
+              <input type="range" id="cfgIdleOpacity" min="0.25" max="1" step="0.02" />
+            </div>
+            <div class="field-slider">
+              <div class="slider-head"><label>Прозрачность при наведении</label><span id="valHoverOpacity">98%</span></div>
+              <input type="range" id="cfgHoverOpacity" min="0.4" max="1" step="0.02" />
+            </div>
+            <div class="field-slider">
+              <div class="slider-head"><label>Масштаб интерфейса</label><span id="valScale">100%</span></div>
+              <input type="range" id="cfgScale" min="0.75" max="1.45" step="0.05" />
+            </div>
+            <div class="field-slider">
+              <div class="slider-head"><label>Скругление углов</label><span id="valCornerRadius">24px</span></div>
+              <input type="range" id="cfgCornerRadius" min="8" max="34" step="1" />
+            </div>
+
+            <div class="field-group">
+              <label>Аудио-визуализатор (WASAPI FFT спектр)</label>
+              <select id="cfgVisualizerStyle">
+                <option value="bars">Спектр-столбики (20 полос)</option>
+                <option value="wave">Плавная волна</option>
+                <option value="glow">Пульсирующее свечение</option>
+                <option value="off">Выключен</option>
+              </select>
+            </div>
+            <div class="field-slider">
+              <div class="slider-head"><label>Чувствительность спектра</label><span id="valVizSens">1.35×</span></div>
+              <input type="range" id="cfgVisualizerSensitivity" min="0.4" max="3.0" step="0.05" />
+            </div>
+            <div class="field-row">
+              <label>Частота анимаций (FPS)</label>
+              <select id="cfgTargetFps">
+                <option value="30">30 FPS (эконом)</option>
+                <option value="60">60 FPS</option>
+                <option value="120">120 FPS (максимум)</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <label>Показывать название в покое</label>
+              <input type="checkbox" class="toggle" id="cfgIdleShowTitle" />
+            </div>
+            <div class="field-row">
+              <label>Тонкая полоса прогресса в покое</label>
+              <input type="checkbox" class="toggle" id="cfgIdleShowProgress" />
+            </div>
+            <div class="field-row">
+              <label>Скрывать карточку на паузе</label>
+              <select id="cfgAutoHidePausedSec">
+                <option value="0">Никогда</option>
+                <option value="5">Через 5 сек</option>
+                <option value="15">Через 15 сек</option>
+                <option value="30">Через 30 сек</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Tab: Behavior & Games -->
+          <div class="stab-pane hidden" id="stab-behavior">
+            <div class="field-group">
+              <label>Позиция на экране (либо перетащите карточку мышью)</label>
+              <div class="seg-grid cols-3" id="snapGrid">
+                <button class="seg-btn" data-val="top-left">Сверху слева</button>
+                <button class="seg-btn" data-val="top-center">Сверху центр</button>
+                <button class="seg-btn" data-val="top-right">Сверху справа</button>
+                <button class="seg-btn" data-val="bottom-left">Снизу слева</button>
+                <button class="seg-btn" data-val="bottom-center">Снизу центр</button>
+                <button class="seg-btn" data-val="bottom-right">Снизу справа</button>
+              </div>
+            </div>
+            <div class="field-row">
+              <label>Монитор</label>
+              <select id="cfgMonitorIndex"></select>
+            </div>
+            <div class="field-slider">
+              <div class="slider-head"><label>Задержка раскрытия при наведении</label><span id="valHoverOpen">60 мс</span></div>
+              <input type="range" id="cfgHoverOpenDelayMs" min="0" max="400" step="20" />
+            </div>
+            <div class="field-slider">
+              <div class="slider-head"><label>Задержка сворачивания</label><span id="valHoverClose">280 мс</span></div>
+              <input type="range" id="cfgHoverCloseDelayMs" min="80" max="800" step="20" />
+            </div>
+            <div class="field-row">
+              <label>Поверх всех окон (TopMost)</label>
+              <input type="checkbox" class="toggle" id="cfgTopMost" />
+            </div>
+            <div class="field-row">
+              <div>
+                <label>Игровой режим (сквозные клики)</label>
+                <div class="hint">Мышь проходит сквозь оверлей; удерживайте <b>Alt</b> для управления</div>
+              </div>
+              <input type="checkbox" class="toggle" id="cfgClickThroughGameMode" />
+            </div>
+            <div class="field-row">
+              <label>Показывать оставшееся время (-01:45)</label>
+              <input type="checkbox" class="toggle" id="cfgShowRemainingTime" />
+            </div>
+            <div class="field-row">
+              <label>Громкость колесом мыши над оверлеем</label>
+              <input type="checkbox" class="toggle" id="cfgWheelVolumeControl" />
+            </div>
+            <div class="field-row">
+              <div>
+                <label>Закрывать настройки при клике вне окна</label>
+                <div class="hint">Скрывает окно настроек при клике мимо него или по другому окну</div>
+              </div>
+              <input type="checkbox" class="toggle" id="cfgCloseSettingsOnOutsideClick" />
+            </div>
+            <div class="field-row">
+              <div>
+                <label>Сворачивать PulseHub в мини-окно</label>
+                <div class="hint">При клике за пределы хаба сжимает его в компактную панель рядом с оверлеем</div>
+              </div>
+              <input type="checkbox" class="toggle" id="cfgHubMinimizeOnOutsideClick" />
+            </div>
+            <div class="field-row">
+              <label>Позиция мини-окна PulseHub</label>
+              <select id="cfgHubMiniDockPosition">
+                <option value="below">Под оверлеем</option>
+                <option value="left">Слева от оверлея</option>
+                <option value="right">Справа от оверлея</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <div>
+                <label>Скрывать PulseHub при клике вне хаба и оверлея</label>
+                <div class="hint">Вместо мини-окна полностью убирает PulseHub в фон при клике на другую программу/экран</div>
+              </div>
+              <input type="checkbox" class="toggle" id="cfgHubHideOnOutsideClick" />
+            </div>
+            <div class="field-row">
+              <label>PulseHub всегда поверх всех окон</label>
+              <input type="checkbox" class="toggle" id="cfgHubTopMost" />
+            </div>
+          </div>
+
+          <!-- Tab: Lyrics -->
+          <div class="stab-pane hidden" id="stab-lyrics">
+            <div class="field-row">
+              <label>Включить субтитры (текст песен)</label>
+              <input type="checkbox" class="toggle" id="cfgLyricsEnabled" />
+            </div>
+            <div class="field-row">
+              <label>Расположение субтитров</label>
+              <select id="cfgLyricsPosition">
+                <option value="attached">Прямо под оверлеем</option>
+                <option value="bottom-screen">По центру внизу экрана</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <label>Анимация текста</label>
+              <select id="cfgLyricsAnimation">
+                <option value="slide-blur">Apple Slide & Blur</option>
+                <option value="karaoke">Караоке-заливка</option>
+                <option value="glow-fade">Мягкое свечение (Glow)</option>
+                <option value="typewriter">Печатный выезд</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <label>Количество строк</label>
+              <select id="cfgLyricsLines">
+                <option value="1">1 строка (только текущая)</option>
+                <option value="2">2 строки</option>
+                <option value="3">3 строки (предыдущая / текущая / следующая)</option>
+              </select>
+            </div>
+            <div class="field-slider">
+              <div class="slider-head"><label>Размер шрифта</label><span id="valLyricsFont">15px</span></div>
+              <input type="range" id="cfgLyricsFontSize" min="11" max="26" step="1" />
+            </div>
+            <div class="field-slider">
+              <div class="slider-head"><label>Ширина полосы субтитров</label><span id="valLyricsWidth">520px</span></div>
+              <input type="range" id="cfgLyricsMaxWidth" min="300" max="880" step="20" />
+            </div>
+            <div class="field-slider">
+              <div class="slider-head"><label>Сдвиг тайминга текста</label><span id="valLyricsOffset">0.0с</span></div>
+              <input type="range" id="cfgLyricsOffsetSec" min="-30.0" max="30.0" step="0.1" />
+            </div>
+            <div class="field-row">
+              <label>Если текст не найден</label>
+              <select id="cfgLyricsNoTextBehavior">
+                <option value="hide">Аккуратно скрывать</option>
+                <option value="instrumental">Показывать «♪ Инструментал»</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <label>Пропускать клики сквозь субтитры</label>
+              <input type="checkbox" class="toggle" id="cfgLyricsClickThrough" />
+            </div>
+          </div>
+
+          <!-- Tab: Sources -->
+          <div class="stab-pane hidden" id="stab-sources">
+            <div class="field-row">
+              <label>Предпочитаемый источник</label>
+              <select id="cfgPreferredSource">
+                <option value="auto">Автовыбор (активный плеер)</option>
+                <option value="yandex">Яндекс Музыка</option>
+                <option value="ytmusic">YouTube Music</option>
+                <option value="spotify">Spotify</option>
+                <option value="vk">VK Музыка</option>
+                <option value="soundcloud">SoundCloud</option>
+                <option value="browser">Браузер</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <div>
+                <label>Регулировка громкости</label>
+                <div class="hint">«Только плеер» меняет громкость музыки в микшере и не приглушает звонки в Edge/Discord</div>
+              </div>
+              <select id="cfgVolumeScope">
+                <option value="player">Только активный плеер</option>
+                <option value="master">Вся система (Windows)</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <div>
+                <label>Фильтр «Только музыка»</label>
+                <div class="hint">Отсеивает короткие Shorts, трейлеры и длинные подкасты в браузере</div>
+              </div>
+              <input type="checkbox" class="toggle" id="cfgMusicOnlyFilter" />
+            </div>
+            <div class="field-group">
+              <label>Игнорируемые процессы (через запятую)</label>
+              <input type="text" id="cfgIgnoredSources" placeholder="discord.exe, zoom.exe" />
+            </div>
+            <div class="field-group">
+              <label>Имя участника в Джем-комнате</label>
+              <input type="text" id="cfgJamNickname" />
+            </div>
+            <div class="field-row">
+              <div>
+                <label>Встроенный AdBlock в PulseHub</label>
+                <div class="hint">Блокирует видеорекламу, прероллы и баннеры на YouTube, YT Music, Spotify и др.</div>
+              </div>
+              <input type="checkbox" class="toggle" id="cfgHubAdBlock" />
+            </div>
+            <div class="info-box">
+              <div><b>Встроенный музыкальный хаб:</b> открывает YouTube Music, YouTube-джемы и Яндекс Музыку прямо внутри оверлея с очередью и эквалайзером.</div>
+              <button class="accent-btn" id="btnSettingsOpenEmbedded" style="margin-top:8px">Открыть встроенный плеер</button>
+            </div>
+          </div>
+
+          <!-- Tab: System & Rebindable Hotkeys -->
+          <div class="stab-pane hidden" id="stab-system">
+            <div class="field-row">
+              <label>Запускать вместе с Windows</label>
+              <input type="checkbox" class="toggle" id="cfgAutoStart" />
+            </div>
+            <div class="list-caption">Нажмите на кнопку справа и зажмите нужную комбинацию клавиш для переназначения:</div>
+            <div class="hotkey-list" id="hotkeyList"></div>
+            <div class="jam-actions-row" style="margin-top:12px">
+              <button class="ghost-btn" id="btnHideToTray">Свернуть в трей</button>
+              <button class="danger-btn" id="btnQuitApp">Закрыть PulseOverlay</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

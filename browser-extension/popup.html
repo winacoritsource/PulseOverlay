@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>PulseOverlay Bridge</title>
+  <style>
+    body {
+      margin: 0;
+      width: 290px;
+      padding: 14px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: #121522;
+      color: #f3f6ff;
+    }
+    .head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-weight: 700; font-size: 14px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; }
+    .dot.ok { background: #22c55e; }
+    .card {
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 12px;
+      padding: 10px;
+      font-size: 12px;
+      line-height: 1.4;
+      margin-bottom: 10px;
+    }
+    .muted { color: rgba(226,232,255,0.68); font-size: 11px; margin-top: 3px; }
+    button {
+      width: 100%;
+      border: none;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      background: linear-gradient(135deg, #7c5cff, #00c4ff);
+      margin-top: 6px;
+    }
+    button.sec {
+      background: rgba(255,255,255,0.12);
+    }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <span class="dot" id="dot"></span>
+    <span>PulseOverlay Bridge</span>
+  </div>
+  <div class="card">
+    <div id="statusText">Проверка подключения…</div>
+    <div class="muted" id="trackText">Поиск музыкальных вкладок…</div>
+  </div>
+  <button id="btnGrant" class="sec" style="display:none">Выдать доступ ко всем сайтам</button>
+  <button id="btnRescan">Обновить связь с вкладками</button>
+  <script src="popup.js"></script>
+</body>
+</html>
