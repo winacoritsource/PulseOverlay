@@ -1,4 +1,4 @@
-ДАННЫЙ ПРОЕКТ БЫЛ ПОЛНОСТЬЮ НАПИСАН НЕЙРОСЕТЬЮ. Мне срочно понадобился оверлей для музыки.
+**ДАННЫЙ ПРОЕКТ БЫЛ ПОЛНОСТЬЮ НАПИСАН НЕЙРОСЕТЬЮ. Мне срочно понадобился оверлей для музыки.**
 **RU**
 **RU**
 **RU**
@@ -76,7 +76,7 @@
 
 (╥﹏╥)(╥﹏╥)(╥﹏╥)(╥﹏╥)(╥﹏╥)(╥﹏╥)(╥﹏╥)(╥﹏╥)(╥﹏╥)(╥﹏╥)(╥﹏╥)(╥﹏╥)(╥﹏╥)
 
-> **THIS PROJECT WAS WRITTEN ENTIRELY BY AI** I urgently needed an overlay for music.
+**THIS PROJECT WAS WRITTEN ENTIRELY BY AI** I urgently needed an overlay for music.
 **EN**
 **EN**
 **EN**
