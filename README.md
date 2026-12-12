@@ -2,7 +2,7 @@
 **RU**
 **RU**
 **RU**
-# PulseOverlay — Универсальный музыкальный оверлей для Windows
+# PulseOverlay — Универсальный музыкальный оверлей для Windows|YOUTUBE, YOUTUBE MUSIC, SPOTIFY, YANDEX MUSIC, SOUNDCLOUD
 
 Прозрачный 60–120 FPS оверлей поверх окон (на базе `.NET 6 + Edge WebView2 + Windows SMTC + WASAPI + shazamio`), который подключается к **Яндекс Музыке**, **YouTube Music** (плейлистам, очередям и Джем-комнатам), **YouTube**, **Spotify**, **VK Музыке**, **SoundCloud** и другим плеерам.
 
@@ -80,7 +80,7 @@
 **EN**
 **EN**
 **EN**
-# PulseOverlay — Universal Music Overlay for Windows
+# PulseOverlay — Universal Music Overlay for Windows|YOUTUBE, YOUTUBE MUSIC, SPOTIFY, YANDEX MUSIC, SOUNDCLOUD
 
 A transparent 60–120 FPS always-on-top music overlay for Windows (built with `.NET 6 + Edge WebView2 + Windows SMTC + WASAPI + shazamio`) that connects to **Yandex Music**, **YouTube Music** (playlists, queues, and Jam rooms), **YouTube**, **Spotify**, **VK Music**, **SoundCloud**, and other players.
 
