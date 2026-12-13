@@ -256,13 +256,18 @@ public sealed class LocalServerService : IDisposable
                 string url = r.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
                 string title = r.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "";
                 string artist = r.TryGetProperty("artist", out var a) ? a.GetString() ?? "" : "";
-                string name = r.TryGetProperty("name", out var n) ? n.GetString() ?? "Гость" : "Гость";
+                string guestFallback = AppStrings.T(_settings.Current.Language, "Гость", "Guest");
+                string name = r.TryGetProperty("name", out var n) ? n.GetString() ?? guestFallback : guestFallback;
                 _jam.AddTrackToQueue(title, artist, url, name);
                 BroadcastJamSync();
                 await WriteResponseAsync(ctx, "application/json; charset=utf-8", "{\"ok\":true}");
                 return;
             }
-            await WriteResponseAsync(ctx, "text/html; charset=utf-8", BuildJamWebHtml());
+            string? qLang = ctx.Request.QueryString["lang"];
+            string reqLang = !string.IsNullOrWhiteSpace(qLang)
+                ? (AppStrings.IsEnglish(qLang) ? "en" : "ru")
+                : _settings.Current.Language;
+            await WriteResponseAsync(ctx, "text/html; charset=utf-8", BuildJamWebHtml(reqLang));
             return;
         }
 
@@ -345,7 +350,8 @@ public sealed class LocalServerService : IDisposable
                 if (feed != null)
                 {
                     if (!string.IsNullOrWhiteSpace(feed.Browser)) _connectedBrowser = feed.Browser;
-                    _media.UpdateBrowserFeed(feed);
+                    if (_media.UpdateBrowserFeed(feed))
+                        _ = _media.PollOnceAsync();
                     if (root.TryGetProperty("lyrics", out var lyr) && lyr.ValueKind == JsonValueKind.Array)
                     {
                         var lines = JsonSerializer.Deserialize<List<LyricLine>>(lyr.GetRawText(), JsonOpts);
@@ -366,7 +372,8 @@ public sealed class LocalServerService : IDisposable
             else if (type == "jamJoin")
             {
                 _socketTypes[socketId] = "jam";
-                string nick = root.TryGetProperty("nickname", out var nk) ? nk.GetString() ?? "Гость" : "Гость";
+                string guestFallback = AppStrings.T(_settings.Current.Language, "Гость", "Guest");
+                string nick = root.TryGetProperty("nickname", out var nk) ? nk.GetString() ?? guestFallback : guestFallback;
                 _jam.RegisterWebParticipant(nick);
                 BroadcastJamSync();
                 return nick;
@@ -394,15 +401,16 @@ public sealed class LocalServerService : IDisposable
         ctx.Response.Close();
     }
 
-    private string BuildJamWebHtml()
+    private string BuildJamWebHtml(string lang = "ru")
     {
-        return @"
+        bool en = AppStrings.IsEnglish(lang);
+        string template = @"
 <!doctype html>
-<html lang=""ru"">
+<html lang=""__HTML_LANG__"">
 <head>
 <meta charset=""utf-8"" />
 <meta name=""viewport"" content=""width=device-width,initial-scale=1"" />
-<title>PulseOverlay — Джем-комната</title>
+<title>__TITLE__</title>
 <style>
   :root { --c1:#7c5cff; --c2:#00d4ff; }
   * { box-sizing:border-box; }
@@ -436,18 +444,18 @@ public sealed class LocalServerService : IDisposable
 <body>
 <div class=""box"">
   <div class=""head"">
-    <h2>🎧 Джем-комната</h2>
-    <span class=""pill"" id=""roomBadge"">Онлайн</span>
+    <h2>__HDR__</h2>
+    <span class=""pill"" id=""roomBadge"">__ONLINE__</span>
   </div>
   <div class=""now"">
     <img id=""art"" alt="""" />
     <div class=""meta"">
       <div class=""plat"" id=""plat"">PulseOverlay</div>
-      <div class=""title"" id=""title"">Загрузка...</div>
+      <div class=""title"" id=""title"">__LOADING__</div>
       <div class=""artist"" id=""artist""></div>
       <div class=""pbar""><div class=""pfill"" id=""pfill""></div></div>
       <div class=""times""><span id=""tCur"">0:00</span><span id=""tDur"">0:00</span></div>
-      <a id=""openLink"" class=""open-btn hidden"" target=""_blank"" rel=""noopener"">Открыть трек у себя ↗</a>
+      <a id=""openLink"" class=""open-btn hidden"" target=""_blank"" rel=""noopener"">__OPEN_TRACK__</a>
     </div>
   </div>
   <div class=""lyrics hidden"" id=""lyricsBox"">
@@ -455,10 +463,10 @@ public sealed class LocalServerService : IDisposable
     <div class=""l-next"" id=""lNext""></div>
   </div>
   <div class=""form"">
-    <input id=""name"" placeholder=""Твоё имя"" />
-    <input id=""url"" placeholder=""Ссылка на трек YouTube / YouTube Music / Яндекс Музыки"" />
-    <input id=""tTitle"" placeholder=""Название (если без ссылки)"" />
-    <button onclick=""addTrack()"">Добавить в общую очередь</button>
+    <input id=""name"" placeholder=""__PH_NAME__"" />
+    <input id=""url"" placeholder=""__PH_URL__"" />
+    <input id=""tTitle"" placeholder=""__PH_TITLE__"" />
+    <button onclick=""addTrack()"">__ADD_BTN__</button>
   </div>
   <div class=""q"" id=""queue""></div>
 </div>
@@ -470,9 +478,9 @@ public sealed class LocalServerService : IDisposable
     if (d.jam) state.jam = d.jam;
     if (d.lyrics) state.lyrics = d.lyrics;
     const m = state.media, j = state.jam;
-    document.getElementById('roomBadge').textContent = (j.roomCode ? j.roomCode + ' • ' : '') + (j.participantsCount || 1) + ' чел.';
+    document.getElementById('roomBadge').textContent = (j.roomCode ? j.roomCode + ' • ' : '') + (j.participantsCount || 1) + '__PPL__';
     document.getElementById('plat').textContent = m.platformLabel || 'PulseOverlay';
-    document.getElementById('title').textContent = m.title || 'Ничего не играет';
+    document.getElementById('title').textContent = m.title || '__NOTHING__';
     document.getElementById('artist').textContent = m.artist || '';
     if (m.artworkDataUrl) document.getElementById('art').src = m.artworkDataUrl;
     const lnk = document.getElementById('openLink');
@@ -508,7 +516,7 @@ public sealed class LocalServerService : IDisposable
       const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
       const ws = new WebSocket(proto + location.host + '/jam');
       ws.onopen = () => {
-        const nick = document.getElementById('name').value.trim() || 'Веб-гость';
+        const nick = document.getElementById('name').value.trim() || '__WEB_GUEST__';
         ws.send(JSON.stringify({ type:'jamJoin', nickname: nick }));
       };
       ws.onmessage = (ev) => { const d = JSON.parse(ev.data); if (d.type==='jamSync') applyState(d); };
@@ -521,7 +529,7 @@ public sealed class LocalServerService : IDisposable
   async function addTrack() {
     const url = document.getElementById('url').value.trim();
     const title = document.getElementById('tTitle').value.trim();
-    const name = document.getElementById('name').value.trim() || 'Гость';
+    const name = document.getElementById('name').value.trim() || '__GUEST__';
     if (!url && !title) return;
     await fetch('/jam/add', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ url, title, name }) });
     document.getElementById('url').value = '';
@@ -536,6 +544,21 @@ public sealed class LocalServerService : IDisposable
 </body>
 </html>
 ";
+        return template
+            .Replace("__HTML_LANG__", en ? "en" : "ru")
+            .Replace("__TITLE__", en ? "PulseOverlay — Jam Room" : "PulseOverlay — Джем-комната")
+            .Replace("__HDR__", en ? "🎧 Jam Room" : "🎧 Джем-комната")
+            .Replace("__ONLINE__", en ? "Online" : "Онлайн")
+            .Replace("__LOADING__", en ? "Loading..." : "Загрузка...")
+            .Replace("__OPEN_TRACK__", en ? "Open track in browser ↗" : "Открыть трек у себя ↗")
+            .Replace("__PH_NAME__", en ? "Your name" : "Твоё имя")
+            .Replace("__PH_URL__", en ? "YouTube / YouTube Music / Yandex Music track URL" : "Ссылка на трек YouTube / YouTube Music / Яндекс Музыки")
+            .Replace("__PH_TITLE__", en ? "Title (if no URL)" : "Название (если без ссылки)")
+            .Replace("__ADD_BTN__", en ? "Add to shared queue" : "Добавить в общую очередь")
+            .Replace("__PPL__", en ? " ppl" : " чел.")
+            .Replace("__NOTHING__", en ? "Nothing playing" : "Ничего не играет")
+            .Replace("__WEB_GUEST__", en ? "Web guest" : "Веб-гость")
+            .Replace("__GUEST__", en ? "Guest" : "Гость");
     }
 
     public void Dispose()

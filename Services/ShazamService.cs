@@ -36,9 +36,10 @@ public sealed class ShazamService
         _audio = audio;
     }
 
-    public async Task<ShazamResult> RecognizeAsync()
+    public async Task<ShazamResult> RecognizeAsync(string? lang = null)
     {
         string tempWav = Path.Combine(Path.GetTempPath(), $"pulse_shazam_{Guid.NewGuid():N}.wav");
+        string workerLang = AppStrings.IsEnglish(lang) ? "en" : "ru";
         try
         {
             bool exported = _audio.ExportRecentWav(tempWav, 5);
@@ -48,7 +49,13 @@ public sealed class ShazamService
                 exported = _audio.ExportRecentWav(tempWav, 5);
             }
             if (!exported)
-                return new ShazamResult { Ok = false, Error = "Не слышно звука в системе. Включите музыку чуть громче и попробуйте снова." };
+                return new ShazamResult
+                {
+                    Ok = false,
+                    Error = AppStrings.T(lang,
+                        "Не слышно звука в системе. Включите музыку чуть громче и попробуйте снова.",
+                        "No system audio detected. Turn the music up a little and try again.")
+                };
 
             string baseDir = AppContext.BaseDirectory;
             string exeWorker = Path.Combine(baseDir, "shazam_worker.exe");
@@ -62,7 +69,7 @@ public sealed class ShazamService
                 psi = new ProcessStartInfo
                 {
                     FileName = exeWorker,
-                    Arguments = $"\"{tempWav}\"",
+                    Arguments = $"\"{tempWav}\" --lang {workerLang}",
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardOutput = true,
@@ -75,7 +82,7 @@ public sealed class ShazamService
                 psi = new ProcessStartInfo
                 {
                     FileName = "python",
-                    Arguments = $"\"{pyWorker}\" \"{tempWav}\"",
+                    Arguments = $"\"{pyWorker}\" \"{tempWav}\" --lang {workerLang}",
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardOutput = true,
@@ -85,22 +92,54 @@ public sealed class ShazamService
             }
             else
             {
-                return new ShazamResult { Ok = false, Error = "Модуль shazam_worker не найден рядом с приложением." };
+                return new ShazamResult
+                {
+                    Ok = false,
+                    Error = AppStrings.T(lang,
+                        "Модуль shazam_worker не найден рядом с приложением.",
+                        "shazam_worker module was not found next to the application.")
+                };
             }
 
             using var proc = Process.Start(psi);
             if (proc == null)
-                return new ShazamResult { Ok = false, Error = "Не удалось запустить распознавание." };
+                return new ShazamResult
+                {
+                    Ok = false,
+                    Error = AppStrings.T(lang,
+                        "Не удалось запустить распознавание.",
+                        "Failed to start recognition.")
+                };
 
             string stdout = await proc.StandardOutput.ReadToEndAsync();
             string stderr = await proc.StandardError.ReadToEndAsync();
             await proc.WaitForExitAsync();
 
             if (string.IsNullOrWhiteSpace(stdout))
-                return new ShazamResult { Ok = false, Error = string.IsNullOrWhiteSpace(stderr) ? "Пустой ответ от Shazam" : stderr.Trim() };
+                return new ShazamResult
+                {
+                    Ok = false,
+                    Error = string.IsNullOrWhiteSpace(stderr)
+                        ? AppStrings.T(lang, "Пустой ответ от Shazam", "Empty response from Shazam")
+                        : stderr.Trim()
+                };
 
             var parsed = JsonSerializer.Deserialize<ShazamResult>(stdout.Trim(), JsonOpts);
-            return parsed ?? new ShazamResult { Ok = false, Error = "Ошибка чтения ответа Shazam" };
+            if (parsed == null)
+                return new ShazamResult
+                {
+                    Ok = false,
+                    Error = AppStrings.T(lang, "Ошибка чтения ответа Shazam", "Failed to read Shazam response")
+                };
+
+            if (!parsed.Ok && AppStrings.IsEnglish(lang))
+            {
+                if (parsed.Error.Contains("слишком тихий", StringComparison.OrdinalIgnoreCase))
+                    parsed.Error = "Audio sample is empty or too quiet";
+                else if (parsed.Error.Contains("Трек не распознан", StringComparison.OrdinalIgnoreCase))
+                    parsed.Error = "Track not recognized — make sure music is playing";
+            }
+            return parsed;
         }
         catch (Exception ex)
         {

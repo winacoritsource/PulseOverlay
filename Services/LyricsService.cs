@@ -127,11 +127,11 @@ public sealed class LyricsService : IDisposable
         return payload;
     }
 
-    public async Task<LyricsPayload> LoadFromUrlAsync(string trackKey, string url, CancellationToken ct)
+    public async Task<LyricsPayload> LoadFromUrlAsync(string trackKey, string url, CancellationToken ct, string? lang = null)
     {
         if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            throw new ArgumentException("Некорректная HTTP/HTTPS ссылка.");
+            throw new ArgumentException(AppStrings.T(lang, "Некорректная HTTP/HTTPS ссылка.", "Invalid HTTP/HTTPS URL."));
 
         using var resp = await _http.GetAsync(uri, ct);
         resp.EnsureSuccessStatusCode();

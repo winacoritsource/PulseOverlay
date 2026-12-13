@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -96,7 +97,12 @@ public sealed class OverlaySettings
     // System
     public bool AutoStart { get; set; } = false;
     public bool Visible { get; set; } = true;
-    public string Language { get; set; } = "ru";
+    public string Language { get; set; } = DetectDefaultLanguage();
+
+    public static string DetectDefaultLanguage() =>
+        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("ru", StringComparison.OrdinalIgnoreCase)
+            ? "ru"
+            : "en";
 }
 
 public sealed class SettingsService
@@ -293,6 +299,7 @@ public sealed class SettingsService
 
         if (string.IsNullOrWhiteSpace(s.JamNickname)) s.JamNickname = Environment.UserName;
         if (string.IsNullOrWhiteSpace(s.AccentColor)) s.AccentColor = "#7c5cff";
+        s.Language = AppStrings.IsEnglish(s.Language) ? "en" : "ru";
     }
 
     private static void ApplyAutoStart(bool enable)

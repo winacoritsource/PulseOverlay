@@ -125,6 +125,8 @@
       btnPinHub.classList.toggle('active', !!msg.value);
     } else if (msg.type === 'adBlock') {
       btnAdBlockHub.classList.toggle('active', !!msg.value);
+    } else if (msg.type === 'language') {
+      if (typeof window.applyI18n === 'function') window.applyI18n(msg.value);
     } else if (msg.type === 'miniMode') {
       isMiniMode = !!msg.value;
       btnMiniHub.classList.toggle('active', isMiniMode);

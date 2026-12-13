@@ -65,7 +65,7 @@ public sealed class EmbeddedPlayerForm : Form
         if (!string.IsNullOrWhiteSpace(_settings.Current.HubLastUrl))
             _pendingUrl = _settings.Current.HubLastUrl;
 
-        Text = "PulseHub — Музыкальный хаб";
+        Text = AppStrings.T(_settings.Current.Language, "PulseHub — Музыкальный хаб", "PulseHub — Music Hub");
         var hubIcon = NativeInterop.LoadAppIcon();
         if (hubIcon != null) Icon = hubIcon;
         Width = 1140;
@@ -310,6 +310,8 @@ public sealed class EmbeddedPlayerForm : Form
             return;
         }
         TopMost = s.HubTopMost;
+        Text = AppStrings.T(s.Language, "PulseHub — Музыкальный хаб", "PulseHub — Music Hub");
+        PostToBar(new { type = "language", value = s.Language });
         PostToBar(new { type = "topMost", value = TopMost });
         ApplyAdBlockState(s.HubAdBlock);
         PostToBar(new { type = "adBlock", value = s.HubAdBlock });
@@ -698,7 +700,8 @@ public sealed class EmbeddedPlayerForm : Form
                         var cur = _settings.GetSnapshot();
                         var snap = _media.Latest;
                         string srcId = snap.HasTrack ? snap.SourceId : "bridge:embedded-hub";
-                        var vol = _audio.GetScopedVolume(cur.VolumeScope, srcId, snap.Platform, cur.IgnoredSources);
+                        var vol = _audio.GetScopedVolume(cur.VolumeScope, srcId, snap.Platform, cur.IgnoredSources, cur.Language);
+                        PostToBar(new { type = "language", value = cur.Language });
                         PostToBar(new { type = "volume", percent = vol.Percent, muted = vol.Muted });
                     }
                     PostToBar(new { type = "urlChanged", url = _playerReady ? _webView.CoreWebView2.Source : _pendingUrl });
@@ -802,7 +805,7 @@ public sealed class EmbeddedPlayerForm : Form
                         var cur = _settings.GetSnapshot();
                         var snap = _media.Latest;
                         string srcId = snap.HasTrack ? snap.SourceId : "bridge:embedded-hub";
-                        var v = _audio.SetScopedVolume(pv.GetInt32(), cur.VolumeScope, srcId, snap.Platform, cur.IgnoredSources);
+                        var v = _audio.SetScopedVolume(pv.GetInt32(), cur.VolumeScope, srcId, snap.Platform, cur.IgnoredSources, lang: cur.Language);
                         PostToBar(new { type = "volume", percent = v.Percent, muted = v.Muted });
                     }
                     break;
@@ -812,7 +815,7 @@ public sealed class EmbeddedPlayerForm : Form
                         var cur = _settings.GetSnapshot();
                         var snap = _media.Latest;
                         string srcId = snap.HasTrack ? snap.SourceId : "bridge:embedded-hub";
-                        var v = _audio.ToggleScopedMute(cur.VolumeScope, srcId, snap.Platform, cur.IgnoredSources);
+                        var v = _audio.ToggleScopedMute(cur.VolumeScope, srcId, snap.Platform, cur.IgnoredSources, cur.Language);
                         PostToBar(new { type = "volume", percent = v.Percent, muted = v.Muted });
                     }
                     break;
@@ -845,7 +848,8 @@ public sealed class EmbeddedPlayerForm : Form
                 {
                     feed.TabId = "embedded-hub";
                     feed.Browser = "embedded";
-                    _media.UpdateBrowserFeed(feed);
+                    if (_media.UpdateBrowserFeed(feed))
+                        _ = _media.PollOnceAsync();
 
                     if (root.TryGetProperty("lyrics", out var lyr) && lyr.ValueKind == JsonValueKind.Array)
                     {
@@ -1184,45 +1188,169 @@ public sealed class EmbeddedPlayerForm : Form
             } catch {}
           };
 
+          function parseClockSec(str) {
+            if (!str || typeof str !== 'string') return null;
+            const clean = str.trim();
+            if (!clean || clean.startsWith('-')) return null;
+            const m = clean.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/);
+            if (!m) return null;
+            const h = parseInt(m[1] || '0', 10);
+            const mins = parseInt(m[2], 10);
+            const sec = parseInt(m[3], 10);
+            if (isNaN(h) || isNaN(mins) || isNaN(sec) || sec >= 60) return null;
+            return h * 3600 + mins * 60 + sec;
+          }
+
+          function getBestMediaElement() {
+            const all = Array.from(document.querySelectorAll('video, audio'));
+            if (all.length === 0) return null;
+            return all.find(m => !m.paused && !m.ended && m.readyState > 0 && isFinite(m.duration) && m.duration > 1)
+              || all.find(m => m.currentTime > 0 && isFinite(m.duration) && m.duration > 1)
+              || all.find(m => isFinite(m.duration) && m.duration > 1)
+              || all[0];
+          }
+
+          function readDomTimeline(platform, isAdActive) {
+            if (isAdActive) return { cur: null, dur: null };
+            try {
+              if (platform === 'ytmusic') {
+                const info = document.querySelector('ytmusic-player-bar #left-controls .time-info, ytmusic-player-bar .time-info')?.textContent || '';
+                const parts = info.split('/').map(s => parseClockSec(s));
+                if (parts.length >= 2 && parts[0] !== null && parts[1] !== null && parts[1] > 1) {
+                  return { cur: parts[0], dur: parts[1] };
+                }
+                const bar = document.querySelector('ytmusic-player-bar #progress-bar');
+                if (bar) {
+                  const max = parseFloat(bar.getAttribute('aria-valuemax') || bar.getAttribute('max') || '0');
+                  const now = parseFloat(bar.getAttribute('aria-valuenow') || bar.getAttribute('value') || '0');
+                  if (isFinite(max) && max > 1) return { cur: isFinite(now) ? Math.max(0, now) : 0, dur: max };
+                }
+              } else if (platform === 'youtube') {
+                const cTxt = document.querySelector('.ytp-time-current')?.textContent || '';
+                const dTxt = document.querySelector('.ytp-time-duration')?.textContent || '';
+                const cur = parseClockSec(cTxt);
+                const dur = parseClockSec(dTxt);
+                if (dur !== null && dur > 1) return { cur: cur ?? 0, dur };
+              } else if (platform === 'yandex') {
+                const cEl = document.querySelector('[data-test-id=""TIMECODE_CURRENT""], .progress__left');
+                const dEl = document.querySelector('[data-test-id=""TIMECODE_DURATION""], .progress__right');
+                if (cEl && dEl) {
+                  const cur = parseClockSec(cEl.textContent);
+                  const dur = parseClockSec(dEl.textContent);
+                  if (dur !== null && dur > 1) return { cur: cur ?? 0, dur };
+                }
+                const tcNodes = Array.from(document.querySelectorAll('[class*=""ChangeTimecode_timecode""], [class*=""Timecode_""]'))
+                  .map(n => parseClockSec(n.textContent)).filter(v => v !== null);
+                if (tcNodes.length >= 2 && tcNodes[1] > 1) {
+                  return { cur: tcNodes[0], dur: tcNodes[1] };
+                }
+                const slider = document.querySelector('[class*=""PlayerBar""] input[type=""range""][aria-valuemax], [class*=""PlayerBar""] [role=""slider""][aria-valuemax]');
+                if (slider) {
+                  const max = parseFloat(slider.getAttribute('aria-valuemax') || '0');
+                  const now = parseFloat(slider.getAttribute('aria-valuenow') || slider.value || '0');
+                  if (isFinite(max) && max > 15 && max < 36000) return { cur: isFinite(now) ? Math.max(0, now) : 0, dur: max };
+                }
+              }
+            } catch {}
+            return { cur: null, dur: null };
+          }
+
+          function triggerYtmQueueItemPlay(el) {
+            if (!el) return;
+            try { el.scrollIntoView({ block: 'nearest' }); } catch {}
+            ['mouseenter', 'mouseover', 'mousemove'].forEach(ev => {
+              try { el.dispatchEvent(new MouseEvent(ev, { bubbles: true })); } catch {}
+            });
+            const playHost = el.querySelector('#play-button, ytmusic-play-button-renderer');
+            const innerBtn = playHost?.querySelector('button, tp-yt-paper-icon-button, #button, .icon, [role=""button""]');
+            const clickTarget = innerBtn || playHost || el.querySelector('.thumbnail-overlay, a');
+            if (clickTarget) clickTarget.click();
+            else el.click();
+
+            setTimeout(() => {
+              const isSelected = el.hasAttribute('selected') || el.getAttribute('play-button-state') === 'playing';
+              if (!isSelected) {
+                try { el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, view: window })); } catch {}
+              }
+            }, 90);
+          }
+
           window.__pulseCmd = function(action, val) {
-            const v = document.querySelector('video, audio');
+            const v = getBestMediaElement();
             if (action === 'playPause') {
-              const btn = document.querySelector('#play-pause-button, .ytp-play-button, button[aria-label*=""Play""], button[aria-label*=""Pause""], button[aria-label*=""Пауза""], button[aria-label*=""Играть""]');
+              const btn = document.querySelector('#play-pause-button, .ytp-play-button, button[data-testid=""control-button-playpause""], button[aria-label*=""Play""], button[aria-label*=""Pause""], button[aria-label*=""Пауза""], button[aria-label*=""Играть""]');
               if (btn) btn.click(); else if (v) v.paused ? v.play() : v.pause();
             } else if (action === 'next') {
-              document.querySelector('.next-button, .ytp-next-button, button[aria-label*=""Next""], button[aria-label*=""Следующий""]')?.click();
+              document.querySelector('.next-button, .ytp-next-button, button[data-testid=""control-button-skip-forward""], button[aria-label*=""Next""], button[aria-label*=""Следующий""]')?.click();
             } else if (action === 'prev') {
-              document.querySelector('.previous-button, .ytp-prev-button, button[aria-label*=""Previous""], button[aria-label*=""Предыдущий""]')?.click();
+              document.querySelector('.previous-button, .ytp-prev-button, button[data-testid=""control-button-skip-back""], button[aria-label*=""Previous""], button[aria-label*=""Предыдущий""]')?.click();
             } else if (action === 'seek' && v && typeof val === 'number') {
               v.currentTime = val;
             } else if (action === 'playQueueIndex' && typeof val === 'number') {
               if (location.hostname.includes('music.youtube')) {
                 const items = document.querySelectorAll('ytmusic-player-queue-item');
                 const el = items[val];
-                if (el) el.querySelector('ytmusic-play-button-renderer, .left-items, .song-title')?.click();
+                triggerYtmQueueItemPlay(el);
               } else if (location.hostname.includes('youtube.com')) {
                 const items = document.querySelectorAll('ytd-playlist-panel-video-renderer');
                 const el = items[val];
-                if (el) el.querySelector('a#wc-endpoint, #video-title')?.click();
+                if (el) el.querySelector('a#wc-endpoint, a#thumbnail, #video-title')?.click();
+              } else if (location.hostname.includes('music.yandex')) {
+                const items = document.querySelectorAll('.d-track, [data-test-id=""track-item""]');
+                const el = items[val];
+                if (el) el.querySelector('button[data-test-id*=""PLAY""], button, [role=""button""], .d-track__title')?.click();
               }
             }
+            schedulePulsePush(80);
+            setTimeout(() => schedulePulsePush(20), 420);
           };
 
-          setInterval(async () => {
+          let __pulsePushTimer = null;
+          let __pulseObservedBar = null;
+          function schedulePulsePush(delay = 80) {
+            clearTimeout(__pulsePushTimer);
+            __pulsePushTimer = setTimeout(() => { void pushPulseState(); }, delay);
+          }
+          function attachBarObserver() {
+            const bar = document.querySelector('ytmusic-player-bar, #movie_player, [class*=""PlayerBar""]');
+            if (bar && bar !== __pulseObservedBar && typeof MutationObserver !== 'undefined') {
+              __pulseObservedBar = bar;
+              new MutationObserver(() => schedulePulsePush(75))
+                .observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['src', 'title'] });
+            }
+          }
+          ['loadedmetadata', 'durationchange', 'play', 'playing', 'pause', 'ended', 'seeked', 'emptied'].forEach(evName => {
+            document.addEventListener(evName, () => schedulePulsePush(60), true);
+          });
+
+          async function pushPulseState() {
             try {
+              attachBarObserver();
               await ensureYouTubeJson3Captions();
               const [platform, platformLabel] = detectPlatform();
               const ms = navigator.mediaSession?.metadata;
-              const v = document.querySelector('video, audio');
+              const v = getBestMediaElement();
               let title = ms?.title || '';
               let artist = ms?.artist || '';
               let album = ms?.album || '';
               let thumb = ms?.artwork?.[ms.artwork.length - 1]?.src || '';
 
-              if (!title && platform === 'ytmusic') {
-                title = document.querySelector('ytmusic-player-bar .title')?.textContent?.trim() || '';
-                artist = document.querySelector('ytmusic-player-bar .byline a, ytmusic-player-bar .byline')?.textContent?.trim() || '';
-                thumb = document.querySelector('ytmusic-player-bar img.image')?.src || '';
+              if (platform === 'ytmusic') {
+                const domTitle = document.querySelector('ytmusic-player-bar .title')?.textContent?.trim() || '';
+                const domArtistRaw = document.querySelector('ytmusic-player-bar .byline a')?.textContent?.trim()
+                  || (document.querySelector('ytmusic-player-bar .byline')?.textContent?.split('•')[0]?.trim() || '');
+                const rawBarImg = document.querySelector('ytmusic-player-bar img.image')?.src || '';
+                const selQueueImg = document.querySelector('ytmusic-player-queue-item[selected] img')?.src || '';
+                const domThumb = (rawBarImg && !rawBarImg.startsWith('data:image/gif'))
+                  ? rawBarImg
+                  : ((selQueueImg && !selQueueImg.startsWith('data:image/gif')) ? selQueueImg : '');
+                if (domTitle) {
+                  const sameTitle = title && (domTitle.toLowerCase() === title.toLowerCase());
+                  title = domTitle;
+                  if (!sameTitle || !artist) artist = domArtistRaw || artist;
+                  if (!sameTitle) album = '';
+                  thumb = sameTitle ? (domThumb || thumb) : (domThumb || '');
+                }
               }
               if (!title) return;
 
@@ -1254,6 +1382,26 @@ public sealed class EmbeddedPlayerForm : Form
                 }
               }
 
+              const domTl = readDomTimeline(platform, isAdActive);
+              let rawPos = v && isFinite(v.currentTime) ? v.currentTime : 0;
+              let rawDur = v && isFinite(v.duration) ? v.duration : 0;
+              if (domTl.dur !== null && domTl.dur > 1) {
+                const durMismatch = rawDur <= 1 || Math.abs(rawDur - domTl.dur) > 2.5;
+                const posMismatch = domTl.cur !== null && Math.abs(rawPos - domTl.cur) > 3.5;
+                if (durMismatch || posMismatch || (rawPos <= 0.2 && (domTl.cur || 0) > 1.0)) {
+                  rawDur = domTl.dur;
+                  rawPos = domTl.cur ?? 0;
+                }
+              }
+              const ended = !!(v && v.ended) || (rawDur > 2 && domTl.cur !== null && domTl.cur >= rawDur);
+              let isPlayingNow = v ? (!v.paused && !v.ended) : (navigator.mediaSession?.playbackState === 'playing');
+              if (ended) {
+                isPlayingNow = false;
+                if (rawDur > 0) rawPos = rawDur;
+              } else if (rawDur > 0) {
+                rawPos = Math.max(0, Math.min(rawPos, rawDur));
+              }
+
               const payload = {
                 type: 'tabState',
                 data: {
@@ -1269,17 +1417,20 @@ public sealed class EmbeddedPlayerForm : Form
                   playlistTitle: document.querySelector('ytmusic-player-queue #title, ytd-playlist-panel-renderer #title, ytd-playlist-panel-renderer .title, .queue-title')?.textContent?.trim() || '',
                   category,
                   isMusic,
-                  isPlaying: v ? !v.paused : (navigator.mediaSession?.playbackState === 'playing'),
+                  isPlaying: isPlayingNow,
                   isAd: isAdActive,
-                  positionSec: v && isFinite(v.currentTime) ? v.currentTime : 0,
-                  durationSec: v && isFinite(v.duration) ? v.duration : 0,
+                  positionSec: rawPos,
+                  durationSec: rawDur,
                   queue: readQueue()
                 },
                 lyrics: isAdActive ? null : readNativeCaptions()
               };
               window.chrome.webview.postMessage(payload);
             } catch {}
-          }, 900);
+          }
+
+          schedulePulsePush(100);
+          setInterval(() => { void pushPulseState(); }, 450);
         })();
         ";
     }

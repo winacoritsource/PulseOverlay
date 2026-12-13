@@ -178,7 +178,7 @@ public sealed class JamService : IDisposable
 
         var item = new JamTrack
         {
-            Title = string.IsNullOrWhiteSpace(title) ? ExtractFriendlyUrlTitle(url) : title.Trim(),
+            Title = string.IsNullOrWhiteSpace(title) ? ExtractFriendlyUrlTitle(url, _settings.Current.Language) : title.Trim(),
             Artist = string.IsNullOrWhiteSpace(artist) ? "YouTube Music / URL" : artist.Trim(),
             Url = url.Trim(),
             AddedBy = string.IsNullOrWhiteSpace(addedBy) ? _settings.Current.JamNickname : addedBy.Trim(),
@@ -363,11 +363,11 @@ public sealed class JamService : IDisposable
         return new string(Enumerable.Range(0, 6).Select(_ => chars[r.Next(chars.Length)]).ToArray());
     }
 
-    private static string ExtractFriendlyUrlTitle(string url)
+    private static string ExtractFriendlyUrlTitle(string url, string? lang = null)
     {
-        if (url.Contains("playlist", StringComparison.OrdinalIgnoreCase)) return "Плейлист YouTube Music";
-        if (url.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase)) return "Трек YouTube Music";
-        if (url.Contains("music.yandex", StringComparison.OrdinalIgnoreCase)) return "Трек Яндекс Музыки";
+        if (url.Contains("playlist", StringComparison.OrdinalIgnoreCase)) return AppStrings.T(lang, "Плейлист YouTube Music", "YouTube Music Playlist");
+        if (url.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase)) return AppStrings.T(lang, "Трек YouTube Music", "YouTube Music Track");
+        if (url.Contains("music.yandex", StringComparison.OrdinalIgnoreCase)) return AppStrings.T(lang, "Трек Яндекс Музыки", "Yandex Music Track");
         return url.Length > 42 ? url[..42] + "…" : url;
     }
 

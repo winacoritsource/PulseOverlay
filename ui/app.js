@@ -1,4 +1,6 @@
 (() => {
+  const t = (key, vars) => (window.t ? window.t(key, vars) : key);
+
   const post = (obj) => {
     try { window.chrome?.webview?.postMessage(obj); } catch {}
   };
@@ -12,17 +14,17 @@
     night: [-4, 1, 2, 1.5, -3.5]
   };
 
-  const HOTKEY_LABELS = [
-    ['toggleVisible', 'Показать / Скрыть оверлей'],
-    ['toggleGameMode', 'Игровой режим (сквозные клики)'],
-    ['toggleLyrics', 'Вкл / Выкл субтитры'],
-    ['togglePin', 'Закрепить оверлей раскрытым'],
-    ['playPause', 'Пауза / Воспроизведение'],
-    ['nextTrack', 'Следующий трек'],
-    ['prevTrack', 'Предыдущий трек'],
-    ['shazam', 'Шазам (распознать трек)'],
-    ['volUp', 'Громче (+5%)'],
-    ['volDown', 'Тише (-5%)']
+  const HOTKEY_KEYS = [
+    'toggleVisible',
+    'toggleGameMode',
+    'toggleLyrics',
+    'togglePin',
+    'playPause',
+    'nextTrack',
+    'prevTrack',
+    'shazam',
+    'volUp',
+    'volDown'
   ];
 
   const state = {
@@ -50,6 +52,8 @@
     shazamLast: null,
     capturingHotkey: null,
     hotkeyConflicts: [],
+    i18nInitialized: false,
+    i18nLang: '',
     prevRenderSig: '',
     prevQueueSig: '',
     prevSourcesSig: '',
@@ -314,9 +318,9 @@
   function shiftLyricsOffset(delta) {
     if (!state.settings) return;
     state.settings.lyricsOffsetSec = Math.round((state.settings.lyricsOffsetSec + delta) * 10) / 10;
-    el.subsOffsetReadout.textContent = `${state.settings.lyricsOffsetSec >= 0 ? '+' : ''}${state.settings.lyricsOffsetSec.toFixed(1)}с`;
+    el.subsOffsetReadout.textContent = `${state.settings.lyricsOffsetSec >= 0 ? '+' : ''}${state.settings.lyricsOffsetSec.toFixed(1)}${t('unit.secShort')}`;
     saveSettings();
-    showToast(`Тайминг субтитров: ${el.subsOffsetReadout.textContent}`);
+    showToast(t('subs.offsetToast', { val: el.subsOffsetReadout.textContent }));
   }
   document.getElementById('btnOffsetMinus').addEventListener('click', () => shiftLyricsOffset(-0.2));
   document.getElementById('btnOffsetPlus').addEventListener('click', () => shiftLyricsOffset(0.2));
@@ -392,13 +396,13 @@
 
   el.btnCopyJamUrl.addEventListener('click', () => {
     const link = state.jam.publicWebUrl || state.jam.shareUrl;
-    if (link) { post({ type: 'copyText', text: link }); showToast('Ссылка на Джем скопирована!'); }
+    if (link) { post({ type: 'copyText', text: link }); showToast(t('jam.toastCopied')); }
   });
   document.getElementById('btnCopyPubWeb').addEventListener('click', () => {
-    if (state.jam.publicWebUrl) { post({ type: 'copyText', text: state.jam.publicWebUrl }); showToast('Веб-ссылка скопирована!'); }
+    if (state.jam.publicWebUrl) { post({ type: 'copyText', text: state.jam.publicWebUrl }); showToast(t('jam.toastWebCopied')); }
   });
   document.getElementById('btnCopyPubWs').addEventListener('click', () => {
-    if (state.jam.publicWsUrl) { post({ type: 'copyText', text: state.jam.publicWsUrl }); showToast('Ссылка для PulseOverlay скопирована!'); }
+    if (state.jam.publicWsUrl) { post({ type: 'copyText', text: state.jam.publicWsUrl }); showToast(t('jam.toastWsCopied')); }
   });
   document.getElementById('btnJoinJam').addEventListener('click', () => {
     const url = document.getElementById('jamRemoteUrlInput').value.trim();
@@ -575,7 +579,7 @@
   document.getElementById('btnShazamCopy').addEventListener('click', () => {
     if (!state.shazamLast) return;
     post({ type: 'copyText', text: `${state.shazamLast.artist} - ${state.shazamLast.title}` });
-    showToast('Название скопировано!');
+    showToast(t('shazam.copied'));
   });
 
   // Subtitles+ controls
@@ -590,16 +594,16 @@
   document.getElementById('btnSyncFirstLine').addEventListener('click', () => {
     const lines = state.lyrics?.lines || [];
     if (!state.media.hasTrack || lines.length === 0) {
-      showToast('Сначала загрузите субтитры для текущего трека');
+      showToast(t('subs.needTrackFirst'));
       return;
     }
     const curSec = currentPlaybackSec();
     const firstSec = (lines[0].startMs || 0) / 1000.0;
     const neededOffset = Math.round((firstSec - curSec) * 10) / 10;
     state.settings.lyricsOffsetSec = Math.max(-60, Math.min(60, neededOffset));
-    el.subsOffsetReadout.textContent = `${state.settings.lyricsOffsetSec >= 0 ? '+' : ''}${state.settings.lyricsOffsetSec.toFixed(1)}с`;
+    el.subsOffsetReadout.textContent = `${state.settings.lyricsOffsetSec >= 0 ? '+' : ''}${state.settings.lyricsOffsetSec.toFixed(1)}${t('unit.secShort')}`;
     saveSettings();
-    showToast(`Склеено: сдвиг ${el.subsOffsetReadout.textContent}`);
+    showToast(t('subs.snappedToast', { val: el.subsOffsetReadout.textContent }));
   });
   document.querySelectorAll('.sync-toolbar .nudge-btn[data-nudge]').forEach(b => {
     b.addEventListener('click', () => shiftLyricsOffset(parseFloat(b.dataset.nudge)));
@@ -607,9 +611,9 @@
   document.getElementById('btnSubsOffsetReset').addEventListener('click', () => {
     if (!state.settings) return;
     state.settings.lyricsOffsetSec = 0;
-    el.subsOffsetReadout.textContent = '0.0с';
+    el.subsOffsetReadout.textContent = `0.0${t('unit.secShort')}`;
     saveSettings();
-    showToast('Сдвиг сброшен в 0.0с');
+    showToast(t('subs.resetToast'));
   });
   document.getElementById('btnLoadSubsUrl').addEventListener('click', () => {
     const url = document.getElementById('subsUrlInput').value.trim();
@@ -617,7 +621,11 @@
   });
   document.getElementById('btnSearchSubs').addEventListener('click', () => {
     const q = document.getElementById('subsSearchInput').value.trim() || `${state.media.artist || ''} ${state.media.title || ''}`.trim();
-    if (q) post({ type: 'lyricsAction', action: 'search', query: q });
+    if (q) {
+      const listEl = document.getElementById('subsSearchList');
+      if (listEl) listEl.innerHTML = `<div class="list-item" style="opacity:.7"><div class="li-main"><div class="li-title">${escapeHtml(t('subs.searching'))}</div></div></div>`;
+      post({ type: 'lyricsAction', action: 'search', query: q });
+    }
   });
   document.getElementById('btnLoadSubsFile').addEventListener('click', () => post({ type: 'lyricsAction', action: 'loadFile' }));
   document.getElementById('btnApplyRawSubs').addEventListener('click', () => {
@@ -628,7 +636,7 @@
   document.getElementById('btnCopyExtPath').addEventListener('click', () => {
     const p = state.workspaceExtensionPath || state.extensionPath;
     post({ type: 'copyText', text: p });
-    showToast('Путь к папке browser-extension скопирован!');
+    showToast(t('ext.copiedPath'));
   });
 
   // Settings Modal
@@ -653,7 +661,7 @@
   document.getElementById('btnCloseSettings').addEventListener('click', () => openSettings(false));
   document.getElementById('btnResetSettings').addEventListener('click', () => {
     post({ type: 'resetSettings' });
-    showToast('Настройки сброшены');
+    showToast(t('set.resetToast'));
   });
   document.getElementById('btnSettingsOpenEmbedded').addEventListener('click', () => {
     openSettings(false);
@@ -679,18 +687,19 @@
     const hk = state.settings?.hotkeys || {};
     const conflicts = state.hotkeyConflicts || [];
     box.innerHTML = '';
-    HOTKEY_LABELS.forEach(([key, label]) => {
+    HOTKEY_KEYS.forEach((key) => {
+      const label = t(`hk.${key}`);
       const row = document.createElement('div');
       row.className = 'hk-row';
-      const val = hk[key] || 'Не задано';
+      const val = hk[key] || t('hk.unset');
       const isListening = state.capturingHotkey === key;
       const isConflict = !isListening && conflicts.includes(key);
       row.innerHTML = `
         <span>${escapeHtml(label)}</span>
         <div class="hk-actions">
-          ${isConflict ? '<span class="hk-conflict-tag" title="Комбинация занята другой программой или не поддерживается">⚠ Занято</span>' : ''}
-          <button class="hk-bind-btn${isListening ? ' listening' : ''}${isConflict ? ' conflict' : ''}">${isListening ? 'Нажмите клавиши…' : escapeHtml(val)}</button>
-          <button class="nudge-btn" title="Очистить">✕</button>
+          ${isConflict ? `<span class="hk-conflict-tag" title="${escapeHtml(t('hk.conflictTitle'))}">${escapeHtml(t('hk.conflictBadge'))}</span>` : ''}
+          <button class="hk-bind-btn${isListening ? ' listening' : ''}${isConflict ? ' conflict' : ''}">${isListening ? escapeHtml(t('hk.listening')) : escapeHtml(val)}</button>
+          <button class="nudge-btn" title="${escapeHtml(t('hk.clearTip'))}">✕</button>
         </div>
       `;
       const [bindBtn, clearBtn] = row.querySelectorAll('button');
@@ -761,7 +770,7 @@
     state.capturingHotkey = null;
     renderHotkeysList();
     saveSettings();
-    showToast(`Хоткей сохранён: ${parts.join('+')}`);
+    showToast(t('hk.savedToast', { combo: parts.join('+') }));
   }, true);
 
   function saveSettings() {
@@ -794,6 +803,26 @@
       inp.addEventListener('change', () => saveSettings());
     };
 
+    document.getElementById('cfgLanguage').addEventListener('change', (e) => {
+      if (!state.settings) return;
+      state.settings.language = e.target.value === 'en' ? 'en' : 'ru';
+      window.applyI18n?.(state.settings.language);
+      state.prevRenderSig = '';
+      state.prevQueueSig = '';
+      state.prevSourcesSig = '';
+      state.lastLyricKey = '';
+      populateSettingsForm();
+      renderMedia();
+      renderJam();
+      renderLyrics();
+      renderEq();
+      renderVolume();
+      const shStat = document.getElementById('shazamStatus');
+      if (shStat) shStat.textContent = state.shazamLast ? t('shazam.ok') : t('shazam.idle');
+      state.i18nLang = state.settings.language;
+      saveSettings();
+    });
+
     bindCheck('cfgAdaptiveColors', 'adaptiveColors');
     document.getElementById('cfgAccentColor').addEventListener('input', (e) => {
       state.settings.accentColor = e.target.value;
@@ -813,8 +842,8 @@
     bindSelect('cfgAutoHidePausedSec', 'autoHidePausedSec', true);
 
     bindSelect('cfgMonitorIndex', 'monitorIndex', true);
-    bindRange('cfgHoverOpenDelayMs', 'hoverOpenDelayMs', 'valHoverOpen', v => `${Math.round(v)} мс`);
-    bindRange('cfgHoverCloseDelayMs', 'hoverCloseDelayMs', 'valHoverClose', v => `${Math.round(v)} мс`);
+    bindRange('cfgHoverOpenDelayMs', 'hoverOpenDelayMs', 'valHoverOpen', v => `${Math.round(v)} ${t('unit.ms')}`);
+    bindRange('cfgHoverCloseDelayMs', 'hoverCloseDelayMs', 'valHoverClose', v => `${Math.round(v)} ${t('unit.ms')}`);
     bindCheck('cfgTopMost', 'topMost');
     bindCheck('cfgClickThroughGameMode', 'clickThroughGameMode');
     bindCheck('cfgShowRemainingTime', 'showRemainingTime');
@@ -836,7 +865,7 @@
     bindSelect('cfgLyricsLines', 'lyricsLines', true);
     bindRange('cfgLyricsFontSize', 'lyricsFontSize', 'valLyricsFont', v => `${Math.round(v)}px`);
     bindRange('cfgLyricsMaxWidth', 'lyricsMaxWidth', 'valLyricsWidth', v => `${Math.round(v)}px`);
-    bindRange('cfgLyricsOffsetSec', 'lyricsOffsetSec', 'valLyricsOffset', v => `${v >= 0 ? '+' : ''}${v.toFixed(1)}с`);
+    bindRange('cfgLyricsOffsetSec', 'lyricsOffsetSec', 'valLyricsOffset', v => `${v >= 0 ? '+' : ''}${v.toFixed(1)}${t('unit.secShort')}`);
     bindSelect('cfgLyricsNoTextBehavior', 'lyricsNoTextBehavior');
     bindCheck('cfgLyricsClickThrough', 'lyricsClickThrough');
 
@@ -885,6 +914,7 @@
   function populateSettingsForm() {
     const s = state.settings;
     if (!s) return;
+    document.getElementById('cfgLanguage').value = s.language || (window.getPulseLang ? window.getPulseLang() : 'ru');
     document.getElementById('cfgAdaptiveColors').checked = s.adaptiveColors;
     document.getElementById('cfgAccentColor').value = s.accentColor || '#7c5cff';
     document.getElementById('cfgIdleOpacity').value = s.idleOpacity;
@@ -905,9 +935,9 @@
 
     document.getElementById('cfgMonitorIndex').value = String(s.monitorIndex);
     document.getElementById('cfgHoverOpenDelayMs').value = s.hoverOpenDelayMs;
-    document.getElementById('valHoverOpen').textContent = `${s.hoverOpenDelayMs} мс`;
+    document.getElementById('valHoverOpen').textContent = `${s.hoverOpenDelayMs} ${t('unit.ms')}`;
     document.getElementById('cfgHoverCloseDelayMs').value = s.hoverCloseDelayMs;
-    document.getElementById('valHoverClose').textContent = `${s.hoverCloseDelayMs} мс`;
+    document.getElementById('valHoverClose').textContent = `${s.hoverCloseDelayMs} ${t('unit.ms')}`;
     document.getElementById('cfgTopMost').checked = s.topMost;
     document.getElementById('cfgClickThroughGameMode').checked = s.clickThroughGameMode;
     document.getElementById('cfgShowRemainingTime').checked = s.showRemainingTime;
@@ -927,7 +957,7 @@
     document.getElementById('cfgLyricsMaxWidth').value = s.lyricsMaxWidth;
     document.getElementById('valLyricsWidth').textContent = `${s.lyricsMaxWidth}px`;
     document.getElementById('cfgLyricsOffsetSec').value = s.lyricsOffsetSec;
-    document.getElementById('valLyricsOffset').textContent = `${s.lyricsOffsetSec >= 0 ? '+' : ''}${s.lyricsOffsetSec.toFixed(1)}с`;
+    document.getElementById('valLyricsOffset').textContent = `${s.lyricsOffsetSec >= 0 ? '+' : ''}${s.lyricsOffsetSec.toFixed(1)}${t('unit.secShort')}`;
     document.getElementById('cfgLyricsNoTextBehavior').value = s.lyricsNoTextBehavior;
     document.getElementById('cfgLyricsClickThrough').checked = s.lyricsClickThrough;
 
@@ -938,7 +968,7 @@
       const opt = document.createElement('option');
       opt.value = prefVal;
       opt.dataset.dynamic = '1';
-      opt.textContent = `Вручную: ${prefVal.replace(/^(smtc:|bridge:)/i, '')}`;
+      opt.textContent = t('set.pref.manual', { name: prefVal.replace(/^(smtc:|bridge:)/i, '') });
       prefSel.appendChild(opt);
     }
     prefSel.value = prefVal;
@@ -965,7 +995,7 @@
     el.root.setAttribute('data-snap', s.snapPosition || 'top-center');
     el.root.style.setProperty('--radius', `${s.cornerRadius}px`);
     el.root.style.setProperty('--scale', String(s.scale));
-    el.subsOffsetReadout.textContent = `${s.lyricsOffsetSec >= 0 ? '+' : ''}${(s.lyricsOffsetSec || 0).toFixed(1)}с`;
+    el.subsOffsetReadout.textContent = `${s.lyricsOffsetSec >= 0 ? '+' : ''}${(s.lyricsOffsetSec || 0).toFixed(1)}${t('unit.secShort')}`;
 
     if (!state.dragWindow) {
       if (s.snapPosition === 'custom' && s.customX >= 0 && s.customY >= 0) {
@@ -1011,26 +1041,30 @@
 
   function renderMedia() {
     const m = state.media;
-    const renderSig = `${m.hasTrack}|${m.trackKey}|${m.title}|${m.artist}|${m.album}|${m.platformLabel}|${m.playlistTitle}|${m.isPlaying}|${m.primaryColor}|${state.extensionConnected}|${state.extensionBrowser}`;
+    const durKey = Math.round((m.durationSec || 0) * 10);
+    const artStr = m.artworkDataUrl || '';
+    const artKey = artStr ? `${artStr.length}:${artStr.slice(-24)}` : '';
+    const renderSig = `${m.hasTrack}|${m.trackKey}|${m.title}|${m.artist}|${m.album}|${m.platformLabel}|${m.playlistTitle}|${m.isPlaying}|${durKey}|${artKey}|${m.primaryColor}|${state.extensionConnected}|${state.extensionBrowser}`;
     if (renderSig === state.prevRenderSig) {
       renderQueue();
       renderSources();
       return;
     }
     state.prevRenderSig = renderSig;
+    state.prevTimeSecShown = -1;
 
     el.card.classList.toggle('is-empty', !m.hasTrack);
     el.card.classList.toggle('is-playing', !!m.isPlaying);
 
     if (!m.hasTrack) {
-      el.compactTitle.textContent = 'Ожидание музыки…';
-      el.compactSub.textContent = 'Яндекс Музыка, YouTube Music, Spotify…';
-      el.expTitle.textContent = 'Ничего не играет';
+      el.compactTitle.textContent = t('card.waitingTitle');
+      el.compactSub.textContent = t('card.waitingSub');
+      el.expTitle.textContent = t('card.nothingPlaying');
       el.expTitle.classList.remove('scrolling');
       el.marqueeWrap.classList.remove('is-masked');
-      el.expArtist.textContent = 'Запустите трек или откройте встроенный хаб';
+      el.expArtist.textContent = t('card.nothingPlayingSub');
       el.expAlbum.textContent = '';
-      el.platformLabel.textContent = 'Оффлайн';
+      el.platformLabel.textContent = t('card.offline');
       el.playlistBadge.classList.add('hidden');
       el.compactArt.classList.remove('loaded');
       el.expArt.classList.remove('loaded');
@@ -1042,9 +1076,9 @@
       el.compactTitle.textContent = m.title;
       el.compactSub.textContent = m.artist || m.platformLabel;
       el.expTitle.textContent = m.title;
-      el.expArtist.textContent = m.artist || 'Неизвестный исполнитель';
+      el.expArtist.textContent = m.artist || t('card.unknownArtist');
       el.expAlbum.textContent = m.album || '';
-      el.platformLabel.textContent = m.platformLabel || 'Плеер';
+      el.platformLabel.textContent = m.platformLabel || t('card.player');
 
       if (m.playlistTitle) {
         el.playlistBadge.textContent = m.playlistTitle;
@@ -1054,7 +1088,7 @@
       }
 
       if (m.artworkDataUrl) {
-        if (el.compactArt.src !== m.artworkDataUrl) {
+        if (el.compactArt.getAttribute('src') !== m.artworkDataUrl) {
           el.compactArt.src = m.artworkDataUrl;
           el.expArt.src = m.artworkDataUrl;
         }
@@ -1063,6 +1097,8 @@
         el.compactArtPh.classList.add('hidden');
         el.expArtPh.classList.add('hidden');
       } else {
+        el.compactArt.removeAttribute('src');
+        el.expArt.removeAttribute('src');
         el.compactArt.classList.remove('loaded');
         el.expArt.classList.remove('loaded');
         el.compactArtPh.classList.remove('hidden');
@@ -1086,8 +1122,8 @@
     }
 
     el.extStatusText.textContent = state.extensionConnected
-      ? `Подключено${state.extensionBrowser ? ` (${state.extensionBrowser})` : ''} — очереди, плейлисты и субтитры вкладок активны`
-      : 'Не подключено (базовый захват Windows активен)';
+      ? t('ext.connected', { browser: state.extensionBrowser ? ` (${state.extensionBrowser})` : '' })
+      : t('ext.disconnected');
 
     renderQueue();
     renderSources();
@@ -1101,8 +1137,8 @@
     state.prevQueueSig = sig;
 
     el.queueCaption.textContent = q.length > 0
-      ? `Очередь (${q.length} треков): кликните для переключения`
-      : 'Очередь появится при воспроизведении YouTube / YouTube Music / Яндекс Музыки через расширение или встроенный хаб';
+      ? t('queue.captionActive', { count: q.length })
+      : t('queue.captionEmpty');
 
     el.queueList.innerHTML = '';
     q.forEach((item) => {
@@ -1130,7 +1166,7 @@
     el.sourcesList.innerHTML = '';
     const autoRow = document.createElement('div');
     autoRow.className = `list-item${pref === 'auto' ? ' active' : ''}`;
-    autoRow.innerHTML = `<div class="li-main"><div class="li-title">Автовыбор активного плеера</div><div class="li-sub">Следить за тем, что играет прямо сейчас</div></div>`;
+    autoRow.innerHTML = `<div class="li-main"><div class="li-title">${escapeHtml(t('sources.autoTitle'))}</div><div class="li-sub">${escapeHtml(t('sources.autoSub'))}</div></div>`;
     autoRow.addEventListener('click', () => post({ type: 'mediaCmd', action: 'selectSource', value: 'auto' }));
     el.sourcesList.appendChild(autoRow);
 
@@ -1152,8 +1188,8 @@
     const j = state.jam;
     el.jamLiveDot.classList.toggle('hidden', !j.active);
     if (!j.active) {
-      el.jamStatusTitle.textContent = 'Джем-комната не активна';
-      el.jamParticipantsBadge.textContent = '0 чел.';
+      el.jamStatusTitle.textContent = t('jam.inactive');
+      el.jamParticipantsBadge.textContent = t('jam.people', { count: 0 });
       el.btnHostJam.classList.remove('hidden');
       el.btnStartFrpTunnel.classList.add('hidden');
       el.btnStartTunnel.classList.add('hidden');
@@ -1164,9 +1200,9 @@
       el.tunnelBox.classList.add('hidden');
     } else {
       el.jamStatusTitle.textContent = j.role === 'host'
-        ? `Комната ${j.roomCode} (Вы хост)`
-        : `Подключено (${j.connectionStatus})`;
-      el.jamParticipantsBadge.textContent = `${j.participantsCount} чел.`;
+        ? t('jam.hostTitle', { code: j.roomCode })
+        : t('jam.guestTitle', { status: j.connectionStatus });
+      el.jamParticipantsBadge.textContent = t('jam.people', { count: j.participantsCount });
       el.btnHostJam.classList.add('hidden');
 
       const isHost = j.role === 'host';
@@ -1192,13 +1228,13 @@
     }
 
     el.jamQueueList.innerHTML = '';
-    (j.queue || []).forEach((t, idx) => {
+    (j.queue || []).forEach((tItem, idx) => {
       const row = document.createElement('div');
       row.className = `list-item${idx === j.currentIndex ? ' active' : ''}`;
       row.innerHTML = `
         <div class="li-main">
-          <div class="li-title">${idx + 1}. ${escapeHtml(t.title)}</div>
-          <div class="li-sub">Добавил: ${escapeHtml(t.addedBy)}</div>
+          <div class="li-title">${idx + 1}. ${escapeHtml(tItem.title)}</div>
+          <div class="li-sub">${escapeHtml(t('jam.addedBy', { name: tItem.addedBy }))}</div>
         </div>
         <button class="nudge-btn" data-rm="${idx}">✕</button>
       `;
@@ -1227,9 +1263,10 @@
       el.syncNudge.classList.add('hidden');
       if (s.lyricsNoTextBehavior === 'instrumental') {
         el.lyricsBox.classList.remove('hidden');
-        if (state.lastLyricKey !== 'inst') {
-          state.lastLyricKey = 'inst';
-          el.lyricsLines.innerHTML = `<div class="lyric-line active">♪ Инструментал</div>`;
+        const instKey = `inst:${window.getPulseLang ? window.getPulseLang() : 'ru'}`;
+        if (state.lastLyricKey !== instKey) {
+          state.lastLyricKey = instKey;
+          el.lyricsLines.innerHTML = `<div class="lyric-line active">${escapeHtml(t('subs.instrumental'))}</div>`;
         }
       } else {
         el.lyricsBox.classList.add('hidden');
@@ -1492,7 +1529,21 @@
     if (!msg) return;
 
     if (msg.type === 'init') {
+      const nextLang = msg.settings?.language === 'en' ? 'en' : 'ru';
+      const needI18n = !state.i18nInitialized || state.i18nLang !== nextLang;
       state.settings = msg.settings;
+      if (needI18n) {
+        window.applyI18n?.(nextLang);
+        state.i18nInitialized = true;
+        state.i18nLang = nextLang;
+        state.prevRenderSig = '';
+        state.prevQueueSig = '';
+        state.prevSourcesSig = '';
+        state.lastLyricKey = '';
+        state.prevTimeSecShown = -1;
+        const shStat = document.getElementById('shazamStatus');
+        if (shStat) shStat.textContent = state.shazamLast ? t('shazam.ok') : t('shazam.idle');
+      }
       state.extensionPath = msg.extensionPath || '';
       state.workspaceExtensionPath = msg.workspaceExtensionPath || '';
       const prevConflictSig = (state.hotkeyConflicts || []).join(',');
@@ -1500,9 +1551,9 @@
       if (msg.volume) { state.volume = msg.volume; renderVolume(); }
       if (msg.bridgePortBusy && !state.warnedPortBusy) {
         state.warnedPortBusy = true;
-        showToast('Порт 38451 занят другим PulseOverlay — закройте вторую версию для работы расширения');
+        showToast(t('toast.portBusy'));
       } else if (state.hotkeyConflicts.length > 0 && state.hotkeyConflicts.join(',') !== prevConflictSig) {
-        showToast(`Хоткеи заняты системой (${state.hotkeyConflicts.length} шт.) — см. Настройки -> Хоткеи`);
+        showToast(t('toast.hotkeyConflicts', { count: state.hotkeyConflicts.length }));
       }
 
       document.getElementById('cfgFrpExePath').value = state.settings.frpExePath || '';
@@ -1517,28 +1568,44 @@
       renderEq();
       applyVisualSettings();
       syncSettingsBackdrop();
+      renderMedia();
+      renderJam();
+      renderLyrics();
       if (state.settingsOpen) populateSettingsForm();
     } else if (msg.type === 'media') {
       const prevPlaying = state.media.isPlaying;
+      const prevTrackKey = state.media.trackKey;
+      const prevSourceId = state.media.sourceId;
+      const prevDur = state.media.durationSec || 0;
       const incoming = msg.media || { hasTrack: false };
-      const trackChanged = incoming.trackKey !== state.media.trackKey || incoming.isPlaying !== prevPlaying;
+      const actualNewTrack = incoming.trackKey !== prevTrackKey || incoming.sourceId !== prevSourceId;
+      const durChanged = Math.abs((incoming.durationSec || 0) - prevDur) > 0.5;
+      const trackChanged = actualNewTrack || incoming.isPlaying !== prevPlaying;
 
       state.media = incoming;
       state.extensionConnected = !!msg.extensionConnected;
       state.extensionBrowser = msg.extensionBrowser || '';
 
-      // Smooth sync: hard-snap on >1.8s jump and softly converge on 0.25s..1.8s drift
-      const incomingPos = incoming.positionSec || 0;
+      // Smooth sync: snap cleanly on new tracks / large seeks, while guarding against stuck 0-2s bounces
+      let incomingPos = incoming.positionSec || 0;
+      const dur = incoming.durationSec || 0;
+      if (!incoming.isPlaying && dur > 2 && incomingPos >= dur - 1.0) {
+        incomingPos = dur;
+      }
       const nowPerf = performance.now();
-      const predicted = currentPlaybackSec();
+      const predicted = actualNewTrack ? incomingPos : currentPlaybackSec();
       const drift = incomingPos - predicted;
-      if (trackChanged || Math.abs(drift) >= 1.8 || !incoming.isPlaying) {
+      const suspiciousZeroBounce = !actualNewTrack && incoming.isPlaying && prevPlaying &&
+        incomingPos <= 0.6 && predicted > 1.8 && (dur <= 0 || predicted < dur - 3.0);
+
+      if (actualNewTrack || !incoming.isPlaying || (Math.abs(drift) >= 1.8 && !suspiciousZeroBounce)) {
         state.basePositionSec = incomingPos;
         state.lastMediaSyncPerf = nowPerf;
-      } else if (Math.abs(drift) >= 0.25) {
+      } else if (Math.abs(drift) >= 0.25 && !suspiciousZeroBounce) {
         state.basePositionSec = predicted + drift * 0.45;
         state.lastMediaSyncPerf = nowPerf;
       }
+      if (trackChanged || durChanged) state.prevTimeSecShown = -1;
       if (state.media.isPlaying || !prevPlaying) state.lastActiveTrackTime = performance.now();
       renderMedia();
     } else if (msg.type === 'lyrics') {
@@ -1551,16 +1618,16 @@
       state.jam = msg.jam || { active: false, queue: [] };
       renderJam();
     } else if (msg.type === 'shazamStatus') {
-      document.getElementById('shazamStatus').textContent = 'Слушаю звук системы (~5 сек)…';
+      document.getElementById('shazamStatus').textContent = t('shazam.listening');
       document.getElementById('shazamCard').classList.add('hidden');
     } else if (msg.type === 'shazamResult') {
       const r = msg.result;
       if (!r || !r.ok) {
-        document.getElementById('shazamStatus').textContent = r?.error || 'Не удалось распознать';
+        document.getElementById('shazamStatus').textContent = r?.error || t('shazam.fail');
         document.getElementById('shazamCard').classList.add('hidden');
       } else {
         state.shazamLast = r;
-        document.getElementById('shazamStatus').textContent = 'Трек распознан!';
+        document.getElementById('shazamStatus').textContent = t('shazam.ok');
         document.getElementById('shazamTitle').textContent = r.title;
         document.getElementById('shazamArtist').textContent = r.artist;
         document.getElementById('shazamMetaSub').textContent = [r.album, r.genre].filter(Boolean).join(' • ');
@@ -1572,14 +1639,21 @@
     } else if (msg.type === 'lyricsSearchResults') {
       const listEl = document.getElementById('subsSearchList');
       listEl.innerHTML = '';
-      (msg.items || []).forEach(item => {
+      const items = msg.items || [];
+      if (items.length === 0) {
+        listEl.innerHTML = `<div class="list-item" style="opacity:.7"><div class="li-main"><div class="li-title">${escapeHtml(t('subs.notFound'))}</div></div></div>`;
+      }
+      items.forEach(item => {
+        const durText = item.duration > 0 ? fmtTime(item.duration) : t('subs.unknownDur');
+        const kindTag = item.synced ? `⏱ ${t('subs.syncedTag')}` : `📄 ${t('subs.plainTag')}`;
         const row = document.createElement('div');
         row.className = 'list-item';
         row.innerHTML = `
           <div class="li-main">
-            <div class="li-title">${escapeHtml(item.trackName)} ${item.synced ? '⏱' : '📄'}</div>
-            <div class="li-sub">${escapeHtml(item.artistName)} • ${fmtTime(item.duration)} ${item.preview ? '— ' + escapeHtml(item.preview) : ''}</div>
+            <div class="li-title">${escapeHtml(item.trackName)} <span style="opacity:.7;font-size:11px">${escapeHtml(kindTag)}</span></div>
+            <div class="li-sub">${escapeHtml(item.artistName)} • ${escapeHtml(durText)} ${item.preview ? '— ' + escapeHtml(item.preview) : ''}</div>
           </div>
+          <span class="nudge-btn">${escapeHtml(t('subs.applyVariant'))}</span>
         `;
         row.addEventListener('click', () => post({ type: 'lyricsAction', action: 'applyCandidate', candidate: item }));
         listEl.appendChild(row);
@@ -1592,7 +1666,7 @@
         const tgt = msg.target ? `${msg.target}: ` : '';
         el.volFill.style.width = `${msg.percent}%`;
         el.volOsdIcon.textContent = msg.muted || msg.percent === 0 ? '🔇' : '🔊';
-        el.volText.textContent = msg.muted ? `${tgt}Без звука` : `${tgt}${msg.percent}%`;
+        el.volText.textContent = msg.muted ? `${tgt}${t('vol.muted')}` : `${tgt}${msg.percent}%`;
         el.volumeOsd.classList.remove('hidden');
         clearTimeout(volTimer);
         volTimer = setTimeout(() => el.volumeOsd.classList.add('hidden'), 1400);

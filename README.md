@@ -51,10 +51,10 @@
 
 Базовый захват работает и без расширения, но расширение добавляет **очереди/плейлисты**, **переключение треков**, **YouTube-субтитры** и **браузерный эквалайзер**.
 
-### Firefox / Firefox Developer Edition
+### Firefox Developer Edition
 1. Откройте `about:addons` (`Ctrl+Shift+A`) → шестерёнка ⚙ → **«Установить дополнение из файла…»**.
-2. Выберите **`browser-extension\pulseoverlay.xpi`**.
-   *(Для неподписанного `.xpi` в Developer Edition / Nightly / Zen: `about:config` → `xpinstall.signatures.required` = `false`.)*
+2. Для неподписанного `.xpi` в Developer Edition / Nightly / Zen: `about:config` → `xpinstall.signatures.required` = `false`.
+3. Выберите **`browser-extension\pulseoverlay.xpi`**.
 
 ### Chrome / Edge / Brave
 1. Откройте `chrome://extensions` (`edge://extensions`), включите **Режим разработчика** и нажмите **«Загрузить распакованное расширение»**, указав папку `browser-extension` (либо предварительно выполните `.\switch-browser.ps1 -Target chrome`).
@@ -129,10 +129,10 @@ A transparent 60–120 FPS always-on-top music overlay for Windows (built with `
 
 Basic track capture works without the extension, while installing the extension adds **queues/playlists**, **track switching**, **YouTube subtitles**, and the **browser equalizer**.
 
-### Firefox / Firefox Developer Edition
+### Firefox Developer Edition
 1. Open `about:addons` (`Ctrl+Shift+A`) → gear icon ⚙ → **"Install Add-on From File…"**.
-2. Select **`browser-extension\pulseoverlay.xpi`**.  
-   *(For unsigned `.xpi` files in Developer Edition / Nightly / Zen: open `about:config` → set `xpinstall.signatures.required` = `false`.)*
+2. For unsigned `.xpi` files in Developer Edition / Nightly / Zen: open `about:config` → set `xpinstall.signatures.required` = `false`.
+3. Select **`browser-extension\pulseoverlay.xpi`**.  
 
 ### Chrome / Edge / Brave
 1. Open `chrome://extensions` (`edge://extensions`), enable **Developer mode**, and click **"Load unpacked"**, selecting the `browser-extension` folder (or run `.\switch-browser.ps1 -Target chrome` beforehand).

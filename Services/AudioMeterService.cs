@@ -1098,13 +1098,13 @@ public sealed class AudioMeterService : IDisposable
         return false;
     }
 
-    public static string FormatTargetLabel(string procName, bool isOwnedWebView)
+    public static string FormatTargetLabel(string procName, bool isOwnedWebView, string? lang = null)
     {
         if (isOwnedWebView) return AppDisplayName;
         string low = (procName ?? "").Trim().ToLowerInvariant();
         if (low.StartsWith("pulseoverlay", StringComparison.Ordinal) || low.Contains("msedgewebview", StringComparison.Ordinal))
             return AppDisplayName;
-        if (low.Contains("yandex", StringComparison.Ordinal)) return "Яндекс Музыка";
+        if (low.Contains("yandex", StringComparison.Ordinal)) return AppStrings.T(lang, "Яндекс Музыка", "Yandex Music");
         if (low == "spotify") return "Spotify";
         if (low == "firefox") return "Firefox";
         if (low == "chrome") return "Chrome";
@@ -1116,18 +1116,19 @@ public sealed class AudioMeterService : IDisposable
         if (low == "aimp") return "AIMP";
         if (low == "foobar2000") return "foobar2000";
         if (low == "vlc") return "VLC";
-        return string.IsNullOrWhiteSpace(procName) ? "Плеер" : procName;
+        return string.IsNullOrWhiteSpace(procName) ? AppStrings.T(lang, "Плеер", "Player") : procName;
     }
 
     public (int Percent, bool Muted, string TargetLabel) GetScopedVolume(
         string scope,
         string? sourceId,
         string? platform,
-        System.Collections.Generic.IReadOnlyList<string>? ignored)
+        System.Collections.Generic.IReadOnlyList<string>? ignored,
+        string? lang = null)
     {
         if (scope != "master")
         {
-            var sessions = FindTargetSessions(sourceId, platform, ignored);
+            var sessions = FindTargetSessions(sourceId, platform, ignored, lang);
             if (sessions.Count > 0)
             {
                 float sum = 0f;
@@ -1175,7 +1176,7 @@ public sealed class AudioMeterService : IDisposable
             }
         }
         var master = GetMasterVolume();
-        return (master.Percent, master.Muted, "Система");
+        return (master.Percent, master.Muted, AppStrings.T(lang, "Система", "System"));
     }
 
     public (int Percent, bool Muted, string TargetLabel) AdjustScopedVolume(
@@ -1183,22 +1184,23 @@ public sealed class AudioMeterService : IDisposable
         string scope,
         string? sourceId,
         string? platform,
-        System.Collections.Generic.IReadOnlyList<string>? ignored)
+        System.Collections.Generic.IReadOnlyList<string>? ignored,
+        string? lang = null)
     {
         if (scope != "master")
         {
-            var sessions = FindTargetSessions(sourceId, platform, ignored);
+            var sessions = FindTargetSessions(sourceId, platform, ignored, lang);
             if (sessions.Count > 0 || IsEmbeddedHubTarget(sourceId, platform, allowOpenHubFallback: true))
             {
-                var cur = GetScopedVolume("player", sourceId, platform, ignored);
+                var cur = GetScopedVolume("player", sourceId, platform, ignored, lang);
                 int nextPct = Math.Clamp(cur.Percent + deltaPercent, 0, 100);
-                return SetScopedVolume(nextPct, "player", sourceId, platform, ignored, unmuteIfUp: deltaPercent > 0);
+                return SetScopedVolume(nextPct, "player", sourceId, platform, ignored, unmuteIfUp: deltaPercent > 0, lang: lang);
             }
             var passive = GetMasterVolume();
-            return (passive.Percent, passive.Muted, "Нет активного плеера");
+            return (passive.Percent, passive.Muted, AppStrings.T(lang, "Нет активного плеера", "No active player"));
         }
         var m = AdjustMasterVolume(deltaPercent);
-        return (m.Percent, m.Muted, "Система");
+        return (m.Percent, m.Muted, AppStrings.T(lang, "Система", "System"));
     }
 
     public (int Percent, bool Muted, string TargetLabel) SetScopedVolume(
@@ -1207,12 +1209,13 @@ public sealed class AudioMeterService : IDisposable
         string? sourceId,
         string? platform,
         System.Collections.Generic.IReadOnlyList<string>? ignored,
-        bool unmuteIfUp = true)
+        bool unmuteIfUp = true,
+        string? lang = null)
     {
         int clamped = Math.Clamp(percent, 0, 100);
         if (scope != "master")
         {
-            var sessions = FindTargetSessions(sourceId, platform, ignored);
+            var sessions = FindTargetSessions(sourceId, platform, ignored, lang);
             if (sessions.Count > 0)
             {
                 float scalar = clamped / 100f;
@@ -1226,7 +1229,7 @@ public sealed class AudioMeterService : IDisposable
                     }
                     catch { }
                 }
-                var updated = GetScopedVolume("player", sourceId, platform, ignored);
+                var updated = GetScopedVolume("player", sourceId, platform, ignored, lang);
                 return updated;
             }
 
@@ -1242,31 +1245,32 @@ public sealed class AudioMeterService : IDisposable
             }
 
             var passive = GetMasterVolume();
-            return (passive.Percent, passive.Muted, "Нет активного плеера");
+            return (passive.Percent, passive.Muted, AppStrings.T(lang, "Нет активного плеера", "No active player"));
         }
         var m = SetMasterVolume(clamped);
-        return (m.Percent, m.Muted, "Система");
+        return (m.Percent, m.Muted, AppStrings.T(lang, "Система", "System"));
     }
 
     public (int Percent, bool Muted, string TargetLabel) ToggleScopedMute(
         string scope,
         string? sourceId,
         string? platform,
-        System.Collections.Generic.IReadOnlyList<string>? ignored)
+        System.Collections.Generic.IReadOnlyList<string>? ignored,
+        string? lang = null)
     {
         if (scope != "master")
         {
-            var sessions = FindTargetSessions(sourceId, platform, ignored);
+            var sessions = FindTargetSessions(sourceId, platform, ignored, lang);
             if (sessions.Count > 0)
             {
-                var cur = GetScopedVolume("player", sourceId, platform, ignored);
+                var cur = GetScopedVolume("player", sourceId, platform, ignored, lang);
                 bool nextMute = !cur.Muted;
                 Guid ctx = Guid.Empty;
                 foreach (var (sav, _) in sessions)
                 {
                     try { sav.SetMute(nextMute, ref ctx); } catch { }
                 }
-                return GetScopedVolume("player", sourceId, platform, ignored);
+                return GetScopedVolume("player", sourceId, platform, ignored, lang);
             }
 
             if (IsEmbeddedHubTarget(sourceId, platform, allowOpenHubFallback: true))
@@ -1280,10 +1284,10 @@ public sealed class AudioMeterService : IDisposable
             }
 
             var passive = GetMasterVolume();
-            return (passive.Percent, passive.Muted, "Нет активного плеера");
+            return (passive.Percent, passive.Muted, AppStrings.T(lang, "Нет активного плеера", "No active player"));
         }
         var m = ToggleMute();
-        return (m.Percent, m.Muted, "Система");
+        return (m.Percent, m.Muted, AppStrings.T(lang, "Система", "System"));
     }
 
     private void ForEachAudioSession(Action<uint, string, IAudioSessionControl2> visitor)
@@ -1376,7 +1380,8 @@ public sealed class AudioMeterService : IDisposable
     private List<(ISimpleAudioVolume Sav, string Label)> FindTargetSessions(
         string? sourceId,
         string? platform,
-        IReadOnlyList<string>? ignored)
+        IReadOnlyList<string>? ignored,
+        string? lang = null)
     {
         var result = new List<(ISimpleAudioVolume, string)>();
         bool explicitHub = IsEmbeddedHubExplicitTarget(sourceId);
@@ -1392,7 +1397,7 @@ public sealed class AudioMeterService : IDisposable
                 return;
 
             if (IsSessionMatchingTarget(pid, procName, explicitHub, openHubFallback, targets, ignored, out bool isOwnedWebView))
-                result.Add((sav, FormatTargetLabel(procName, isOwnedWebView)));
+                result.Add((sav, FormatTargetLabel(procName, isOwnedWebView, lang)));
         });
         return result;
     }

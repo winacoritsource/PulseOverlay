@@ -41,10 +41,17 @@ public sealed class OverlayForm : Form
 
     private NotifyIcon? _trayIcon;
     private ToolStripMenuItem? _miVisible;
+    private ToolStripMenuItem? _miSettings;
+    private ToolStripMenuItem? _miDrawer;
+    private ToolStripMenuItem? _miEmbedded;
     private ToolStripMenuItem? _miGameMode;
     private ToolStripMenuItem? _miLyrics;
     private ToolStripMenuItem? _miPin;
     private ToolStripMenuItem? _miShazam;
+    private ToolStripMenuItem? _miExit;
+
+    private string Lang => _settings.Current.Language;
+    private string T(string ru, string en) => AppStrings.T(Lang, ru, en);
 
     private bool _webReady;
     private string _lastTrackKey = "";
@@ -237,7 +244,7 @@ public sealed class OverlayForm : Form
     public void ShowAndHighlight()
     {
         ToggleVisibility(true);
-        PostToWeb(new { type = "uiCommand", action = "toast", text = "PulseOverlay уже активен" });
+        PostToWeb(new { type = "uiCommand", action = "toast", text = T("PulseOverlay уже активен", "PulseOverlay is already running") });
     }
 
     private void ApplyMonitorBounds()
@@ -512,8 +519,8 @@ public sealed class OverlayForm : Form
                         var cur = _settings.Current;
                         var src = _media.Latest;
                         var vol = root.TryGetProperty("percent", out var pv)
-                            ? _audio.SetScopedVolume(pv.GetInt32(), cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources)
-                            : _audio.AdjustScopedVolume(root.TryGetProperty("delta", out var dv) ? dv.GetInt32() : 0, cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources);
+                            ? _audio.SetScopedVolume(pv.GetInt32(), cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources, lang: cur.Language)
+                            : _audio.AdjustScopedVolume(root.TryGetProperty("delta", out var dv) ? dv.GetInt32() : 0, cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources, lang: cur.Language);
                         ApplyVolumeResult(vol, showOsd);
                     }
                     break;
@@ -522,7 +529,7 @@ public sealed class OverlayForm : Form
                     {
                         var cur = _settings.Current;
                         var src = _media.Latest;
-                        var vol = _audio.ToggleScopedMute(cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources);
+                        var vol = _audio.ToggleScopedMute(cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources, lang: cur.Language);
                         ApplyVolumeResult(vol, showOsd: true);
                     }
                     break;
@@ -824,13 +831,15 @@ public sealed class OverlayForm : Form
         }
 
         bool extConn = _media.HasActiveBrowserExtension || _server.HasLiveExtensionBridge;
-        string sig = $"{snap.HasTrack}|{snap.TrackKey}|{snap.IsPlaying}|{snap.DurationSec:F1}|{snap.PlatformLabel}|{snap.PlaylistTitle}|{snap.Queue.Count}|{snap.Sources.Count}|{extConn}|{_server.ConnectedExtensionBrowser}";
+        int artHash = string.IsNullOrEmpty(snap.ArtworkDataUrl) ? 0 : snap.ArtworkDataUrl.GetHashCode();
+        string sig = $"{snap.HasTrack}|{snap.TrackKey}|{snap.IsPlaying}|{snap.DurationSec:F1}|{snap.PlatformLabel}|{snap.PlaylistTitle}|{snap.Queue.Count}|{snap.Sources.Count}|{snap.ArtworkDataUrl.Length}:{artHash}|{extConn}|{_server.ConnectedExtensionBrowser}";
         var now = DateTime.UtcNow;
         double elapsedSincePush = (now - _lastMediaPushUtc).TotalSeconds;
         double expectedPos = _lastPushedPosSec + (_lastPushedPlaying ? elapsedSincePush : 0);
         bool jumped = Math.Abs(snap.PositionSec - expectedPos) > 1.25;
+        bool reachedEnd = snap.DurationSec > 2 && snap.PositionSec >= snap.DurationSec - 0.5 && _lastPushedPosSec < snap.DurationSec - 0.5;
 
-        if (sig != _lastMediaSig || jumped || elapsedSincePush >= 1.5)
+        if (sig != _lastMediaSig || jumped || reachedEnd || elapsedSincePush >= 1.5)
         {
             _lastMediaSig = sig;
             _lastMediaPushUtc = now;
@@ -864,7 +873,7 @@ public sealed class OverlayForm : Form
     private async Task RunShazamAsync()
     {
         PostToWeb(new { type = "shazamStatus", status = "listening" });
-        var res = await _shazam.RecognizeAsync();
+        var res = await _shazam.RecognizeAsync(lang: Lang);
         BeginInvoke(() => PostToWeb(new { type = "shazamResult", result = res }));
     }
 
@@ -894,7 +903,7 @@ public sealed class OverlayForm : Form
                         BeginInvoke(() =>
                         {
                             PostToWeb(new { type = "lyrics", lyrics = payload });
-                            PostToWeb(new { type = "uiCommand", action = "toast", text = $"Загружен текст: {cand.TrackName}" });
+                            PostToWeb(new { type = "uiCommand", action = "toast", text = T($"Загружен текст: {cand.TrackName}", $"Loaded lyrics: {cand.TrackName}") });
                         });
                     }
                 }
@@ -905,17 +914,17 @@ public sealed class OverlayForm : Form
                     string url = root.TryGetProperty("url", out var uEl) ? uEl.GetString() ?? "" : "";
                     try
                     {
-                        var payload = await _lyrics.LoadFromUrlAsync(trackKey, url, CancellationToken.None);
+                        var payload = await _lyrics.LoadFromUrlAsync(trackKey, url, CancellationToken.None, Lang);
                         _server.UpdateCurrentLyrics(payload);
                         BeginInvoke(() =>
                         {
                             PostToWeb(new { type = "lyrics", lyrics = payload });
-                            PostToWeb(new { type = "uiCommand", action = "toast", text = $"Загружено строк: {payload.Lines.Count}" });
+                            PostToWeb(new { type = "uiCommand", action = "toast", text = T($"Загружено строк: {payload.Lines.Count}", $"Loaded {payload.Lines.Count} lines") });
                         });
                     }
                     catch (Exception ex)
                     {
-                        BeginInvoke(() => PostToWeb(new { type = "uiCommand", action = "toast", text = $"Ошибка загрузки: {ex.Message}" }));
+                        BeginInvoke(() => PostToWeb(new { type = "uiCommand", action = "toast", text = T($"Ошибка загрузки: {ex.Message}", $"Load error: {ex.Message}") }));
                     }
                 }
                 break;
@@ -928,7 +937,7 @@ public sealed class OverlayForm : Form
                     BeginInvoke(() =>
                     {
                         PostToWeb(new { type = "lyrics", lyrics = payload });
-                        PostToWeb(new { type = "uiCommand", action = "toast", text = $"Применено строк: {payload.Lines.Count}" });
+                        PostToWeb(new { type = "uiCommand", action = "toast", text = T($"Применено строк: {payload.Lines.Count}", $"Applied {payload.Lines.Count} lines") });
                     });
                 }
                 break;
@@ -938,8 +947,8 @@ public sealed class OverlayForm : Form
                 {
                     using var ofd = new OpenFileDialog
                     {
-                        Title = "Выберите файл субтитров (.lrc, .srt, .vtt, .txt)",
-                        Filter = "Субтитры (*.lrc;*.srt;*.vtt;*.txt)|*.lrc;*.srt;*.vtt;*.txt|Все файлы (*.*)|*.*"
+                        Title = T("Выберите файл субтитров (.lrc, .srt, .vtt, .txt)", "Select subtitles file (.lrc, .srt, .vtt, .txt)"),
+                        Filter = T("Субтитры (*.lrc;*.srt;*.vtt;*.txt)|*.lrc;*.srt;*.vtt;*.txt|Все файлы (*.*)|*.*", "Subtitles (*.lrc;*.srt;*.vtt;*.txt)|*.lrc;*.srt;*.vtt;*.txt|All files (*.*)|*.*")
                     };
                     if (ofd.ShowDialog() == DialogResult.OK)
                     {
@@ -947,7 +956,7 @@ public sealed class OverlayForm : Form
                         var payload = _lyrics.ApplyCustomText(trackKey, content, "custom");
                         _server.UpdateCurrentLyrics(payload);
                         PostToWeb(new { type = "lyrics", lyrics = payload });
-                        PostToWeb(new { type = "uiCommand", action = "toast", text = $"Файл загружен ({payload.Lines.Count} строк)" });
+                        PostToWeb(new { type = "uiCommand", action = "toast", text = T($"Файл загружен ({payload.Lines.Count} строк)", $"File loaded ({payload.Lines.Count} lines)") });
                     }
                 });
                 break;
@@ -1001,7 +1010,7 @@ public sealed class OverlayForm : Form
     {
         var cur = _settings.GetSnapshot();
         var src = _media.Latest;
-        var vol = _audio.GetScopedVolume(cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources);
+        var vol = _audio.GetScopedVolume(cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources, cur.Language);
         if (_lastVolPercent < 0)
             _lastVolTarget = vol.TargetLabel;
         return vol;
@@ -1009,13 +1018,15 @@ public sealed class OverlayForm : Form
 
     private void SendInitPayload()
     {
+        var snapSettings = _settings.GetSnapshot();
         var screens = Screen.AllScreens.Select((s, i) => new
         {
             index = i,
-            name = $"Монитор {i + 1} ({s.Bounds.Width}×{s.Bounds.Height}){(s.Primary ? " ★" : "")}"
+            name = AppStrings.T(snapSettings.Language,
+                $"Монитор {i + 1} ({s.Bounds.Width}×{s.Bounds.Height}){(s.Primary ? " ★" : "")}",
+                $"Display {i + 1} ({s.Bounds.Width}×{s.Bounds.Height}){(s.Primary ? " ★" : "")}")
         }).ToList();
 
-        var snapSettings = _settings.GetSnapshot();
         var vol = GetScopedVolumeState();
         PostToWeb(new
         {
@@ -1068,49 +1079,49 @@ public sealed class OverlayForm : Form
     private void SetupTray()
     {
         var menu = new ContextMenuStrip();
-        _miVisible = new ToolStripMenuItem(FormatTrayLabel("Показать оверлей", "toggleVisible"), null, (_, _) => ToggleVisibility()) { Checked = _settings.Current.Visible };
-        var miSettings = new ToolStripMenuItem("Настройки (открыть в оверлее)", null, (_, _) => OpenModalFromTray("settings"));
-        var miDrawer = new ToolStripMenuItem("Плейлисты, Эквалайзер и Джем", null, (_, _) => OpenModalFromTray("drawer"));
-        _miShazam = new ToolStripMenuItem(FormatTrayLabel("Шазам — распознать трек", "shazam"), null, (_, _) =>
+        _miVisible = new ToolStripMenuItem(FormatTrayLabel(T("Показать оверлей", "Show Overlay"), "toggleVisible"), null, (_, _) => ToggleVisibility()) { Checked = _settings.Current.Visible };
+        _miSettings = new ToolStripMenuItem(T("Настройки (открыть в оверлее)", "Settings (open in overlay)"), null, (_, _) => OpenModalFromTray("settings"));
+        _miDrawer = new ToolStripMenuItem(T("Плейлисты, Эквалайзер и Джем", "Playlists, Equalizer & Jam"), null, (_, _) => OpenModalFromTray("drawer"));
+        _miShazam = new ToolStripMenuItem(FormatTrayLabel(T("Шазам — распознать трек", "Shazam — recognize track"), "shazam"), null, (_, _) =>
         {
             ToggleVisibility(true);
             _ = RunShazamAsync();
         });
-        var miEmbedded = new ToolStripMenuItem("Встроенный плеер (YouTube Music / Яндекс)", null, (_, _) => OpenEmbeddedPlayer());
-        _miPin = new ToolStripMenuItem(FormatTrayLabel("Закрепить раскрытым", "togglePin"), null, (_, _) =>
+        _miEmbedded = new ToolStripMenuItem(T("Встроенный плеер (YouTube Music / Яндекс)", "Built-in Player (YouTube Music / Yandex)"), null, (_, _) => OpenEmbeddedPlayer());
+        _miPin = new ToolStripMenuItem(FormatTrayLabel(T("Закрепить раскрытым", "Pin expanded"), "togglePin"), null, (_, _) =>
         {
             _settings.Patch(s => s.PinExpanded = !s.PinExpanded);
         }) { Checked = _settings.Current.PinExpanded };
-        _miGameMode = new ToolStripMenuItem(FormatTrayLabel("Игровой режим / сквозные клики", "toggleGameMode"), null, (_, _) =>
+        _miGameMode = new ToolStripMenuItem(FormatTrayLabel(T("Игровой режим / сквозные клики", "Game Mode (click-through)"), "toggleGameMode"), null, (_, _) =>
         {
             _settings.Patch(s => s.ClickThroughGameMode = !s.ClickThroughGameMode);
         }) { Checked = _settings.Current.ClickThroughGameMode };
-        _miLyrics = new ToolStripMenuItem(FormatTrayLabel("Субтитры / Текст песен", "toggleLyrics"), null, (_, _) =>
+        _miLyrics = new ToolStripMenuItem(FormatTrayLabel(T("Субтитры / Текст песен", "Lyrics / Subtitles"), "toggleLyrics"), null, (_, _) =>
         {
             _settings.Patch(s => s.LyricsEnabled = !s.LyricsEnabled);
         }) { Checked = _settings.Current.LyricsEnabled };
-        var miExit = new ToolStripMenuItem("Выход", null, (_, _) => ExitApplication());
+        _miExit = new ToolStripMenuItem(T("Выход", "Exit"), null, (_, _) => ExitApplication());
 
         menu.Items.AddRange(new ToolStripItem[]
         {
             _miVisible,
             new ToolStripSeparator(),
-            miSettings,
-            miDrawer,
+            _miSettings,
+            _miDrawer,
             _miShazam,
-            miEmbedded,
+            _miEmbedded,
             new ToolStripSeparator(),
             _miPin,
             _miGameMode,
             _miLyrics,
             new ToolStripSeparator(),
-            miExit
+            _miExit
         });
 
         _trayIcon = new NotifyIcon
         {
             Icon = CreateTrayIcon(),
-            Text = "PulseOverlay — Музыкальный оверлей",
+            Text = T("PulseOverlay — Музыкальный оверлей", "PulseOverlay — Music Overlay"),
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -1122,27 +1133,37 @@ public sealed class OverlayForm : Form
         if (_miVisible != null)
         {
             _miVisible.Checked = _settings.Current.Visible;
-            _miVisible.Text = FormatTrayLabel("Показать оверлей", "toggleVisible");
+            _miVisible.Text = FormatTrayLabel(T("Показать оверлей", "Show Overlay"), "toggleVisible");
         }
+        if (_miSettings != null)
+            _miSettings.Text = T("Настройки (открыть в оверлее)", "Settings (open in overlay)");
+        if (_miDrawer != null)
+            _miDrawer.Text = T("Плейлисты, Эквалайзер и Джем", "Playlists, Equalizer & Jam");
+        if (_miEmbedded != null)
+            _miEmbedded.Text = T("Встроенный плеер (YouTube Music / Яндекс)", "Built-in Player (YouTube Music / Yandex)");
         if (_miGameMode != null)
         {
             _miGameMode.Checked = _settings.Current.ClickThroughGameMode;
-            _miGameMode.Text = FormatTrayLabel("Игровой режим / сквозные клики", "toggleGameMode");
+            _miGameMode.Text = FormatTrayLabel(T("Игровой режим / сквозные клики", "Game Mode (click-through)"), "toggleGameMode");
         }
         if (_miLyrics != null)
         {
             _miLyrics.Checked = _settings.Current.LyricsEnabled;
-            _miLyrics.Text = FormatTrayLabel("Субтитры / Текст песен", "toggleLyrics");
+            _miLyrics.Text = FormatTrayLabel(T("Субтитры / Текст песен", "Lyrics / Subtitles"), "toggleLyrics");
         }
         if (_miPin != null)
         {
             _miPin.Checked = _settings.Current.PinExpanded;
-            _miPin.Text = FormatTrayLabel("Закрепить раскрытым", "togglePin");
+            _miPin.Text = FormatTrayLabel(T("Закрепить раскрытым", "Pin expanded"), "togglePin");
         }
         if (_miShazam != null)
         {
-            _miShazam.Text = FormatTrayLabel("Шазам — распознать трек", "shazam");
+            _miShazam.Text = FormatTrayLabel(T("Шазам — распознать трек", "Shazam — recognize track"), "shazam");
         }
+        if (_miExit != null)
+            _miExit.Text = T("Выход", "Exit");
+        if (_trayIcon != null)
+            _trayIcon.Text = T("PulseOverlay — Музыкальный оверлей", "PulseOverlay — Music Overlay");
     }
 
     private void OpenModalFromTray(string target)
@@ -1211,8 +1232,8 @@ public sealed class OverlayForm : Form
                             type = "uiCommand",
                             action = "toast",
                             text = _settings.Current.ClickThroughGameMode
-                                ? "Игровой режим: сквозные клики ВКЛ (удерживайте Alt)"
-                                : "Игровой режим: сквозные клики ВЫКЛ"
+                                ? T("Игровой режим: сквозные клики ВКЛ (удерживайте Alt)", "Game Mode: click-through ON (hold Alt)")
+                                : T("Игровой режим: сквозные клики ВЫКЛ", "Game Mode: click-through OFF")
                         });
                         break;
                     case "toggleLyrics":
@@ -1238,7 +1259,7 @@ public sealed class OverlayForm : Form
                         {
                             var cur = _settings.Current;
                             var src = _media.Latest;
-                            var vol = _audio.AdjustScopedVolume(5, cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources);
+                            var vol = _audio.AdjustScopedVolume(5, cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources, cur.Language);
                             ApplyVolumeResult(vol, showOsd: true);
                         }
                         break;
@@ -1246,7 +1267,7 @@ public sealed class OverlayForm : Form
                         {
                             var cur = _settings.Current;
                             var src = _media.Latest;
-                            var vol = _audio.AdjustScopedVolume(-5, cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources);
+                            var vol = _audio.AdjustScopedVolume(-5, cur.VolumeScope, src.SourceId, src.Platform, cur.IgnoredSources, cur.Language);
                             ApplyVolumeResult(vol, showOsd: true);
                         }
                         break;

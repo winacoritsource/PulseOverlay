@@ -91,15 +91,54 @@ public sealed class MediaStateSnapshot
 /// </summary>
 public sealed class MediaBridgeService : IDisposable
 {
+    private sealed class TimelineTrackerState
+    {
+        public string TrackKey = "";
+        public double LastRawDur;
+        public double LastRawPos;
+        public DateTimeOffset LastSmtcUpdated = DateTimeOffset.MinValue;
+        public DateTime StaleHoldUntilUtc = DateTime.MinValue;
+        public double EstPosSec;
+        public DateTime EstAnchorUtc = DateTime.MinValue;
+        public DateTime TrackStartedAtUtc = DateTime.MinValue;
+        public bool WasPlaying;
+    }
+
+    private sealed class ArtCacheEntry
+    {
+        public string DataUrl = "";
+        public string C1 = "#7c5cff";
+        public string C2 = "#00d4ff";
+        public string C3 = "#a855f7";
+        public string FallbackUrl = "";
+        public string SmtcHash = "";
+        public bool MaybeStale;
+        public DateTime CreatedUtc;
+    }
+
+    private sealed class SourceArtState
+    {
+        public string TrackKey = "";
+        public string SmtcHash = "";
+        public string FallbackUrl = "";
+        public string PriorTrackHash = "";
+        public string PriorTrackUrl = "";
+        public DateTime ChangedAtUtc = DateTime.MinValue;
+    }
+
     private readonly SettingsService _settings;
     private readonly ConcurrentDictionary<string, BrowserTabFeed> _browserFeeds = new();
-    private readonly ConcurrentDictionary<string, (string DataUrl, string C1, string C2, string C3)> _artCache = new();
+    private readonly ConcurrentDictionary<string, TimelineTrackerState> _timelineStates = new();
+    private readonly ConcurrentDictionary<string, ArtCacheEntry> _artCache = new();
+    private readonly ConcurrentDictionary<string, SourceArtState> _lastSourceArt = new();
+    private string _lastQueueTabId = "";
     private GlobalSystemMediaTransportControlsSessionManager? _smtcManager;
     private GlobalSystemMediaTransportControlsSession? _activeSession;
     private BrowserTabFeed? _activeBrowserFeed;
     private string _manualSourceId = "";
     private MediaStateSnapshot? _lastRealSnapshot;
     private DateTime _lastRealSnapshotUtc = DateTime.MinValue;
+    private DateTime _lastManualSeekUtc = DateTime.MinValue;
     private readonly SemaphoreSlim _pollLock = new(1, 1);
 
     public MediaStateSnapshot Latest { get; private set; } = new();
@@ -124,11 +163,26 @@ public sealed class MediaBridgeService : IDisposable
         }
     }
 
-    public void UpdateBrowserFeed(BrowserTabFeed feed)
+    public bool UpdateBrowserFeed(BrowserTabFeed feed)
     {
         feed.UpdatedUtc = DateTime.UtcNow;
         if (string.IsNullOrWhiteSpace(feed.TabId))
             feed.TabId = $"{feed.Browser}:{feed.Platform}";
+
+        bool important = true;
+        if (_browserFeeds.TryGetValue(feed.TabId, out var prev))
+        {
+            important = !string.Equals(prev.Title, feed.Title, StringComparison.Ordinal)
+                     || !string.Equals(prev.Artist, feed.Artist, StringComparison.Ordinal)
+                     || prev.IsPlaying != feed.IsPlaying
+                     || prev.IsAd != feed.IsAd
+                     || !string.Equals(prev.ThumbnailUrl, feed.ThumbnailUrl, StringComparison.Ordinal)
+                     || prev.Queue.Count != feed.Queue.Count
+                     || Math.Abs(prev.DurationSec - feed.DurationSec) > 1.5;
+        }
+        if (feed.Queue.Count > 0)
+            _lastQueueTabId = feed.TabId;
+
         _browserFeeds[feed.TabId] = feed;
 
         // Clean stale feeds older than 25 seconds
@@ -138,6 +192,7 @@ public sealed class MediaBridgeService : IDisposable
             if (kv.Value.UpdatedUtc < cutoff)
                 _browserFeeds.TryRemove(kv.Key, out _);
         }
+        return important;
     }
 
     public void RemoveBrowserFeed(string tabId)
@@ -219,21 +274,21 @@ public sealed class MediaBridgeService : IDisposable
                 if (props == null || string.IsNullOrWhiteSpace(props.Title)) continue;
 
                 var timeline = session.GetTimelineProperties();
-                double durationSec = timeline != null ? Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds) : 0;
-                double posSec = 0;
-                if (timeline != null)
+                double rawDur = timeline != null ? Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds) : 0;
+                double rawBasePos = timeline != null ? Math.Max(0, (timeline.Position - timeline.StartTime).TotalSeconds) : 0;
+                DateTimeOffset smtcUpdated = timeline?.LastUpdatedTime ?? DateTimeOffset.MinValue;
+                double durationSec = rawDur;
+                double posSec = rawBasePos;
+                if (timeline != null && isPlaying && smtcUpdated != DateTimeOffset.MinValue)
                 {
-                    posSec = Math.Max(0, (timeline.Position - timeline.StartTime).TotalSeconds);
-                    if (isPlaying && timeline.LastUpdatedTime != DateTimeOffset.MinValue)
-                    {
-                        double elapsed = (DateTimeOffset.UtcNow - timeline.LastUpdatedTime).TotalSeconds;
-                        if (elapsed > 0 && elapsed < 300) posSec += elapsed;
-                    }
-                    if (durationSec > 0) posSec = Math.Clamp(posSec, 0, durationSec);
+                    double elapsed = (DateTimeOffset.UtcNow - smtcUpdated).TotalSeconds;
+                    if (elapsed > 0 && elapsed < 300) posSec += elapsed;
                 }
+                if (durationSec > 0) posSec = Math.Clamp(posSec, 0, durationSec);
 
-                // Match with a browser extension or embedded WebView2 feed if this SMTC session is a browser/WebView
-                var (platform, label) = MapPlatform(appId);
+                // Match with a browser extension or embedded WebView2 feed ONLY when title matches!
+                string lang = settings.Language;
+                var (platform, label) = MapPlatform(appId, lang);
                 BrowserTabFeed? matchedFeed = null;
                 if (IsBrowserAppId(appId))
                 {
@@ -241,14 +296,21 @@ public sealed class MediaBridgeService : IDisposable
                     if (matchedFeed != null)
                     {
                         platform = matchedFeed.Platform;
-                        label = string.IsNullOrWhiteSpace(matchedFeed.PlatformLabel) ? PlatformToLabel(platform) : matchedFeed.PlatformLabel;
-                        if (matchedFeed.Browser == "embedded") label = $"{label} • Хаб";
+                        string resolvedPlatLabel = PlatformToLabel(platform, lang);
+                        label = (platform is "ytmusic" or "youtube" or "yandex" or "spotify" or "vk" or "soundcloud" or "apple" or "jam")
+                            ? resolvedPlatLabel
+                            : (string.IsNullOrWhiteSpace(matchedFeed.PlatformLabel) ? resolvedPlatLabel : matchedFeed.PlatformLabel);
+                        if (matchedFeed.Browser == "embedded") label = $"{label} • {AppStrings.T(lang, "Хаб", "Hub")}";
                         if (matchedFeed.DurationSec > 1) durationSec = matchedFeed.DurationSec;
                         if (matchedFeed.PositionSec >= 0 && (DateTime.UtcNow - matchedFeed.UpdatedUtc).TotalSeconds < 4)
                         {
                             double feedElapsed = isPlaying ? Math.Max(0, (DateTime.UtcNow - matchedFeed.UpdatedUtc).TotalSeconds) : 0;
-                            posSec = matchedFeed.PositionSec + feedElapsed;
-                            if (durationSec > 0) posSec = Math.Clamp(posSec, 0, durationSec);
+                            double feedPos = matchedFeed.PositionSec + feedElapsed;
+                            if (durationSec > 0) feedPos = Math.Clamp(feedPos, 0, durationSec);
+                            // Don't overwrite advancing SMTC progress with a stuck 0 from web WebAudio/preloading <audio>
+                            bool feedHasRealPos = matchedFeed.PositionSec > 0.35 || posSec <= 1.2 || Math.Abs(matchedFeed.PositionSec - posSec) < 2.0;
+                            if (feedHasRealPos)
+                                posSec = feedPos;
                         }
                     }
                 }
@@ -264,17 +326,29 @@ public sealed class MediaBridgeService : IDisposable
                 if (settings.MusicOnlyFilter && !LooksLikeMusic(platform, title, artist, durationSec, appId, matchedFeed))
                     continue;
                 string trackKey = BuildTrackKey(title, artist);
+                string srcId = $"smtc:{appId}";
+                bool hasVerifiedFeedDur = matchedFeed != null && matchedFeed.DurationSec > 1;
+                (posSec, durationSec) = StabilizeTimeline(
+                    srcId, trackKey, isPlaying, posSec, durationSec,
+                    hasVerifiedFeedDur ? posSec : rawBasePos,
+                    hasVerifiedFeedDur ? DateTimeOffset.UtcNow : smtcUpdated,
+                    hasVerifiedFeedDur, now);
 
-                var (artUrl, c1, c2, c3) = await ResolveArtworkAsync(trackKey, props.Thumbnail, matchedFeed?.ThumbnailUrl);
+                var (artUrl, c1, c2, c3) = await ResolveArtworkAsync(srcId, trackKey, props.Thumbnail, matchedFeed?.ThumbnailUrl, now);
 
                 var controls = playback?.Controls;
-                string srcId = $"smtc:{appId}";
                 int rank = 0;
                 if (preferred != "auto" && (srcId.Equals(preferred, StringComparison.OrdinalIgnoreCase) || platform.Equals(preferred, StringComparison.OrdinalIgnoreCase) || appId.Contains(preferred, StringComparison.OrdinalIgnoreCase)))
                     rank += 1000;
                 if (isPlaying) rank += 200;
                 if (currentSmtc?.SourceAppUserModelId == appId) rank += 50;
                 if (platform is "yandex" or "ytmusic" or "spotify" or "vk" or "soundcloud") rank += 25;
+                // If an embedded Hub DOM feed already moved to a newer track while WebView2 SMTC lags, prefer the live feed
+                if (matchedFeed == null && (appId.Contains("webview", StringComparison.OrdinalIgnoreCase) || appId.Contains("pulseoverlay", StringComparison.OrdinalIgnoreCase)) &&
+                    liveFeeds.Any(f => f.Browser == "embedded" && (now - f.UpdatedUtc).TotalSeconds < 4))
+                {
+                    rank -= 120;
+                }
 
                 var snap = new MediaStateSnapshot
                 {
@@ -326,11 +400,15 @@ public sealed class MediaBridgeService : IDisposable
                     continue;
 
                 string srcId = $"bridge:{feed.TabId}";
-                string label = string.IsNullOrWhiteSpace(feed.PlatformLabel) ? PlatformToLabel(feed.Platform) : feed.PlatformLabel;
-                if (feed.Browser == "embedded") label = $"{label} (встроенный)";
+                string lang = settings.Language;
+                string resolvedFeedLabel = PlatformToLabel(feed.Platform, lang);
+                string label = (feed.Platform is "ytmusic" or "youtube" or "yandex" or "spotify" or "vk" or "soundcloud" or "apple" or "jam")
+                    ? resolvedFeedLabel
+                    : (string.IsNullOrWhiteSpace(feed.PlatformLabel) ? resolvedFeedLabel : feed.PlatformLabel);
+                if (feed.Browser == "embedded") label = $"{label} {AppStrings.T(lang, "(встроенный)", "(built-in)")}";
 
                 string trackKey = BuildTrackKey(feed.Title, feed.Artist);
-                var (artUrl, c1, c2, c3) = await ResolveArtworkAsync(trackKey, null, feed.ThumbnailUrl);
+                var (artUrl, c1, c2, c3) = await ResolveArtworkAsync(srcId, trackKey, null, feed.ThumbnailUrl, now);
 
                 int rank = 0;
                 if (preferred != "auto" && (srcId.Equals(preferred, StringComparison.OrdinalIgnoreCase) || feed.Platform.Equals(preferred, StringComparison.OrdinalIgnoreCase)))
@@ -345,6 +423,11 @@ public sealed class MediaBridgeService : IDisposable
                     if (dt > 0 && dt < 20) posSec += dt;
                 }
                 if (feed.DurationSec > 0) posSec = Math.Clamp(posSec, 0, feed.DurationSec);
+                double feedDur = feed.DurationSec;
+                (posSec, feedDur) = StabilizeTimeline(
+                    srcId, trackKey, feed.IsPlaying, posSec, feedDur,
+                    feed.PositionSec, new DateTimeOffset(feed.UpdatedUtc, TimeSpan.Zero),
+                    feedFromDom: true, now);
 
                 var snap = new MediaStateSnapshot
                 {
@@ -362,7 +445,7 @@ public sealed class MediaBridgeService : IDisposable
                     GlowColor = c3,
                     IsPlaying = feed.IsPlaying,
                     PositionSec = posSec,
-                    DurationSec = feed.DurationSec,
+                    DurationSec = feedDur,
                     CanPlayPause = true,
                     CanNext = true,
                     CanPrevious = true,
@@ -489,6 +572,13 @@ public sealed class MediaBridgeService : IDisposable
     public async Task SeekAsync(double positionSec)
     {
         if (positionSec < 0) positionSec = 0;
+        _lastManualSeekUtc = DateTime.UtcNow;
+        foreach (var kv in _timelineStates)
+        {
+            kv.Value.EstPosSec = positionSec;
+            kv.Value.EstAnchorUtc = _lastManualSeekUtc;
+            kv.Value.LastRawPos = positionSec;
+        }
         if (_activeBrowserFeed != null)
             BrowserCommandRequested?.Invoke(_activeBrowserFeed.TabId, "seek", positionSec);
 
@@ -505,8 +595,147 @@ public sealed class MediaBridgeService : IDisposable
 
     public void PlayQueueIndex(int index)
     {
-        if (_activeBrowserFeed != null)
-            BrowserCommandRequested?.Invoke(_activeBrowserFeed.TabId, "playQueueIndex", index);
+        string targetTabId = _activeBrowserFeed?.TabId ?? "";
+        if (string.IsNullOrEmpty(targetTabId))
+        {
+            var latestSnap = Latest;
+            if (latestSnap.SourceId.StartsWith("bridge:", StringComparison.Ordinal))
+                targetTabId = latestSnap.SourceId["bridge:".Length..];
+            else
+            {
+                var matched = _browserFeeds.Values
+                    .Where(f => (DateTime.UtcNow - f.UpdatedUtc).TotalSeconds < 12 && f.Queue.Count > 0)
+                    .OrderByDescending(f => f.IsPlaying ? 1 : 0)
+                    .ThenByDescending(f => IsTitleCompatible(latestSnap.Title, f.Title) ? 1 : 0)
+                    .ThenByDescending(f => f.UpdatedUtc)
+                    .FirstOrDefault();
+                targetTabId = matched?.TabId ?? _lastQueueTabId;
+            }
+        }
+        if (!string.IsNullOrEmpty(targetTabId))
+            BrowserCommandRequested?.Invoke(targetTabId, "playQueueIndex", index);
+    }
+
+    internal (double PosSec, double DurSec) StabilizeTimeline(
+        string sourceKey,
+        string trackKey,
+        bool isPlaying,
+        double computedPos,
+        double rawDur,
+        double rawBasePos,
+        DateTimeOffset rawUpdatedAt,
+        bool feedFromDom,
+        DateTime nowUtc)
+    {
+        var st = _timelineStates.GetOrAdd(sourceKey, _ => new TimelineTrackerState());
+        bool isNewTrack = !string.Equals(st.TrackKey, trackKey, StringComparison.Ordinal);
+
+        if (isNewTrack)
+        {
+            bool staleSmtc = !feedFromDom && !string.IsNullOrEmpty(st.TrackKey) && rawDur > 5 &&
+                             Math.Abs(rawDur - st.LastRawDur) < 0.08 &&
+                             ((rawUpdatedAt != DateTimeOffset.MinValue && rawUpdatedAt <= st.LastSmtcUpdated) ||
+                              (rawBasePos > 3.0 && Math.Abs(rawBasePos - st.LastRawPos) < 2.5));
+
+            st.TrackKey = trackKey;
+            st.TrackStartedAtUtc = nowUtc;
+            st.WasPlaying = isPlaying;
+
+            if (staleSmtc)
+            {
+                st.StaleHoldUntilUtc = nowUtc.AddSeconds(3.0);
+                st.EstPosSec = 0;
+                st.EstAnchorUtc = nowUtc;
+                return (0, 0);
+            }
+
+            st.StaleHoldUntilUtc = DateTime.MinValue;
+            st.LastRawDur = rawDur;
+            st.LastRawPos = rawBasePos;
+            st.LastSmtcUpdated = rawUpdatedAt;
+            st.EstPosSec = computedPos;
+            st.EstAnchorUtc = nowUtc;
+            return (computedPos, rawDur);
+        }
+
+        // Release stale SMTC timeline hold once metadata catches up or 3s passes
+        if (!feedFromDom && nowUtc < st.StaleHoldUntilUtc)
+        {
+            bool updated = (rawUpdatedAt > st.LastSmtcUpdated) ||
+                           Math.Abs(rawDur - st.LastRawDur) >= 0.08 ||
+                           rawBasePos <= 2.5;
+            if (!updated)
+                return (0, 0);
+            st.StaleHoldUntilUtc = DateTime.MinValue;
+        }
+
+        double predicted = st.EstPosSec + (st.WasPlaying ? Math.Max(0, (nowUtc - st.EstAnchorUtc).TotalSeconds) : 0);
+        if (rawDur > 0) predicted = Math.Min(predicted, rawDur);
+
+        bool recentSeek = (nowUtc - _lastManualSeekUtc).TotalSeconds < 2.0;
+        bool nearEndLoop = st.LastRawDur > 12 && predicted >= st.LastRawDur - 4.0 &&
+                           (nowUtc - st.TrackStartedAtUtc).TotalSeconds >= st.LastRawDur - 6.0 &&
+                           rawBasePos <= 0.8;
+
+        // Guard against Yandex Music / SMTC players that leave Position=0 and bump LastUpdatedTime every ~1.5s
+        // or briefly glitch to <=0.6s while already playing past 2s.
+        bool stuckZeroReset = isPlaying && !recentSeek && !nearEndLoop &&
+                              rawBasePos <= 0.6 &&
+                              (st.LastRawPos <= 0.6 || computedPos <= 1.2) &&
+                              predicted > 1.5 && (rawDur <= 0 || predicted < rawDur - 2.0);
+
+        double finalPos = computedPos;
+        if (stuckZeroReset)
+        {
+            finalPos = predicted + (isPlaying ? 0 : 0);
+            if (rawDur > 0) finalPos = Math.Clamp(finalPos, 0, rawDur);
+        }
+        else if (isPlaying)
+        {
+            st.LastRawPos = rawBasePos;
+        }
+        else
+        {
+            st.LastRawPos = rawBasePos;
+        }
+
+        st.LastRawDur = rawDur;
+        if (rawUpdatedAt != DateTimeOffset.MinValue) st.LastSmtcUpdated = rawUpdatedAt;
+        st.EstPosSec = finalPos;
+        st.EstAnchorUtc = nowUtc;
+        st.WasPlaying = isPlaying;
+
+        return (finalPos, rawDur);
+    }
+
+    internal static bool IsTitleCompatible(string? smtcTitle, string? feedTitle)
+    {
+        if (string.IsNullOrWhiteSpace(smtcTitle) || string.IsNullOrWhiteSpace(feedTitle))
+            return false;
+        static string Norm(string s)
+        {
+            s = s.ToLowerInvariant()
+                 .Replace(" - youtube music", "")
+                 .Replace(" - youtube", "")
+                 .Replace(" — яндекс музыка", "")
+                 .Replace(" - яндекс музыка", "");
+            var sb = new System.Text.StringBuilder(s.Length);
+            foreach (char ch in s)
+                sb.Append(char.IsLetterOrDigit(ch) ? ch : ' ');
+            return string.Join(' ', sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        }
+
+        string a = Norm(smtcTitle);
+        string b = Norm(feedTitle);
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+        if (a == b || a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal))
+            return true;
+
+        var wa = a.Split(' ').ToHashSet(StringComparer.Ordinal);
+        var wb = b.Split(' ').ToHashSet(StringComparer.Ordinal);
+        int common = wa.Count(w => wb.Contains(w));
+        int minCount = Math.Min(wa.Count, wb.Count);
+        return minCount >= 2 && common >= (int)Math.Ceiling(minCount * 0.65);
     }
 
     private static BrowserTabFeed? MatchBrowserFeed(List<BrowserTabFeed> feeds, string appId, string smtcTitle, string smtcArtist, bool isPlaying)
@@ -518,11 +747,10 @@ public sealed class MediaBridgeService : IDisposable
         var scored = feeds.Select(f =>
         {
             int s = 0;
-            bool titleMatch = !string.IsNullOrWhiteSpace(f.Title) &&
-                              (smtcTitle.Contains(f.Title, StringComparison.OrdinalIgnoreCase) ||
-                               f.Title.Contains(smtcTitle, StringComparison.OrdinalIgnoreCase));
-            if (titleMatch) s += 120;
+            bool titleMatch = IsTitleCompatible(smtcTitle, f.Title);
+            if (!titleMatch) return (Feed: f, Score: -1, TitleMatch: false);
 
+            s += 120;
             if (!string.IsNullOrWhiteSpace(f.Artist) && !string.IsNullOrWhiteSpace(smtcArtist) &&
                 (smtcArtist.Contains(f.Artist, StringComparison.OrdinalIgnoreCase) ||
                  f.Artist.Contains(smtcArtist, StringComparison.OrdinalIgnoreCase)))
@@ -535,9 +763,9 @@ public sealed class MediaBridgeService : IDisposable
 
             if (f.IsPlaying == isPlaying) s += 20;
             if (f.Queue.Count > 0) s += 10;
-            return (Feed: f, Score: s, TitleMatch: titleMatch);
+            return (Feed: f, Score: s, TitleMatch: true);
         })
-        .Where(x => x.TitleMatch || (isWebView && x.Feed.Browser == "embedded") || x.Score >= 60)
+        .Where(x => x.TitleMatch)
         .OrderByDescending(x => x.Score)
         .FirstOrDefault();
 
@@ -712,11 +940,11 @@ public sealed class MediaBridgeService : IDisposable
         return false;
     }
 
-    private static (string Platform, string Label) MapPlatform(string appId)
+    private static (string Platform, string Label) MapPlatform(string appId, string? lang = null)
     {
         string a = appId.ToLowerInvariant();
-        if (a.Contains("yandex") && a.Contains("music")) return ("yandex", "Яндекс Музыка");
-        if (a.Contains("yandex")) return ("yandex", "Яндекс Музыка");
+        if (a.Contains("yandex") && a.Contains("music")) return ("yandex", AppStrings.T(lang, "Яндекс Музыка", "Yandex Music"));
+        if (a.Contains("yandex")) return ("yandex", AppStrings.T(lang, "Яндекс Музыка", "Yandex Music"));
         if (a.Contains("spotify")) return ("spotify", "Spotify");
         if (a.Contains("applemusic") || a.Contains("itunes")) return ("apple", "Apple Music");
         if (a.Contains("ytm") || a.Contains("youtube")) return ("ytmusic", "YouTube Music");
@@ -732,29 +960,57 @@ public sealed class MediaBridgeService : IDisposable
         return ("desktop", Path.GetFileNameWithoutExtension(appId));
     }
 
-    private static string PlatformToLabel(string platform) => platform switch
+    private static string PlatformToLabel(string platform, string? lang = null) => platform switch
     {
         "ytmusic" => "YouTube Music",
         "youtube" => "YouTube",
-        "yandex" => "Яндекс Музыка",
+        "yandex" => AppStrings.T(lang, "Яндекс Музыка", "Yandex Music"),
         "spotify" => "Spotify",
-        "vk" => "VK Музыка",
+        "vk" => AppStrings.T(lang, "VK Музыка", "VK Music"),
         "soundcloud" => "SoundCloud",
         "apple" => "Apple Music",
-        "jam" => "Джем-комната",
-        _ => "Плеер"
+        "jam" => AppStrings.T(lang, "Джем-комната", "Jam Room"),
+        _ => AppStrings.T(lang, "Плеер", "Player")
     };
 
     private static string BuildTrackKey(string title, string artist) =>
         $"{artist.Trim().ToLowerInvariant()}::{title.Trim().ToLowerInvariant()}";
 
     private async Task<(string DataUrl, string C1, string C2, string C3)> ResolveArtworkAsync(
+        string sourceKey,
         string trackKey,
         IRandomAccessStreamReference? thumbRef,
-        string? fallbackUrl)
+        string? fallbackUrl,
+        DateTime nowUtc)
     {
+        string cleanFallback = (fallbackUrl ?? "").Trim();
+        var srcState = _lastSourceArt.GetOrAdd(sourceKey, _ => new SourceArtState());
+        bool sourceTrackSwitched = !string.IsNullOrEmpty(srcState.TrackKey) && !string.Equals(srcState.TrackKey, trackKey, StringComparison.Ordinal);
+        if (sourceTrackSwitched)
+        {
+            srcState.PriorTrackHash = srcState.SmtcHash;
+            srcState.PriorTrackUrl = srcState.FallbackUrl;
+            srcState.TrackKey = trackKey;
+            srcState.ChangedAtUtc = nowUtc;
+        }
+        else if (string.IsNullOrEmpty(srcState.TrackKey))
+        {
+            srcState.TrackKey = trackKey;
+            srcState.ChangedAtUtc = nowUtc;
+        }
+
         if (_artCache.TryGetValue(trackKey, out var cached) && !string.IsNullOrEmpty(cached.DataUrl))
-            return cached;
+        {
+            bool urlUpdated = !string.IsNullOrEmpty(cleanFallback) && !string.Equals(cached.FallbackUrl, cleanFallback, StringComparison.Ordinal);
+            bool retryStale = cached.MaybeStale &&
+                              (nowUtc - cached.CreatedUtc).TotalMilliseconds >= 300 &&
+                              (nowUtc - srcState.ChangedAtUtc).TotalSeconds < 6.5;
+            if (!urlUpdated && !retryStale)
+                return (cached.DataUrl, cached.C1, cached.C2, cached.C3);
+        }
+
+        string priorHash = srcState.PriorTrackHash;
+        string priorUrl = srcState.PriorTrackUrl;
 
         if (thumbRef != null)
         {
@@ -767,23 +1023,75 @@ public sealed class MediaBridgeService : IDisposable
                     var buffer = new Windows.Storage.Streams.Buffer(size);
                     await stream.ReadAsync(buffer, size, InputStreamOptions.None);
                     byte[] bytes = buffer.ToArray();
+                    string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+                    bool stillWithinGrace = (nowUtc - srcState.ChangedAtUtc).TotalSeconds < 6.0;
+                    bool smtcSameAsPrevTrack = stillWithinGrace &&
+                                               !string.IsNullOrEmpty(priorHash) &&
+                                               string.Equals(hash, priorHash, StringComparison.Ordinal);
+
+                    // If SMTC stream still holds previous track's cover while the DOM feed already has a new cover URL,
+                    // show the new DOM cover immediately instead of latching onto the old track's art!
+                    if (smtcSameAsPrevTrack && !string.IsNullOrEmpty(cleanFallback) && !string.Equals(cleanFallback, priorUrl, StringComparison.Ordinal))
+                    {
+                        var domEntry = new ArtCacheEntry
+                        {
+                            DataUrl = cleanFallback,
+                            C1 = "#7c5cff",
+                            C2 = "#00d4ff",
+                            C3 = "#a855f7",
+                            FallbackUrl = cleanFallback,
+                            SmtcHash = "",
+                            MaybeStale = true,
+                            CreatedUtc = nowUtc
+                        };
+                        _artCache[trackKey] = domEntry;
+                        srcState.FallbackUrl = cleanFallback;
+                        return (domEntry.DataUrl, domEntry.C1, domEntry.C2, domEntry.C3);
+                    }
+
                     var (c1, c2, c3) = ExtractPalette(bytes);
                     string mime = string.IsNullOrWhiteSpace(stream.ContentType) ? "image/jpeg" : stream.ContentType;
                     string dataUrl = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
-                    var entry = (dataUrl, c1, c2, c3);
+                    var entry = new ArtCacheEntry
+                    {
+                        DataUrl = dataUrl,
+                        C1 = c1,
+                        C2 = c2,
+                        C3 = c3,
+                        FallbackUrl = cleanFallback,
+                        SmtcHash = hash,
+                        MaybeStale = smtcSameAsPrevTrack,
+                        CreatedUtc = nowUtc
+                    };
                     _artCache[trackKey] = entry;
                     TrimArtCache();
-                    return entry;
+                    srcState.SmtcHash = hash;
+                    if (!string.IsNullOrEmpty(cleanFallback)) srcState.FallbackUrl = cleanFallback;
+                    return (entry.DataUrl, entry.C1, entry.C2, entry.C3);
                 }
             }
             catch { }
         }
 
-        if (!string.IsNullOrWhiteSpace(fallbackUrl))
+        if (!string.IsNullOrWhiteSpace(cleanFallback))
         {
-            var entry = (fallbackUrl, "#7c5cff", "#00d4ff", "#a855f7");
+            bool urlSameAsPrev = (nowUtc - srcState.ChangedAtUtc).TotalSeconds < 6.0 &&
+                                 !string.IsNullOrEmpty(priorUrl) &&
+                                 string.Equals(cleanFallback, priorUrl, StringComparison.Ordinal);
+            var entry = new ArtCacheEntry
+            {
+                DataUrl = cleanFallback,
+                C1 = "#7c5cff",
+                C2 = "#00d4ff",
+                C3 = "#a855f7",
+                FallbackUrl = cleanFallback,
+                SmtcHash = "",
+                MaybeStale = urlSameAsPrev,
+                CreatedUtc = nowUtc
+            };
             _artCache[trackKey] = entry;
-            return entry;
+            srcState.FallbackUrl = cleanFallback;
+            return (entry.DataUrl, entry.C1, entry.C2, entry.C3);
         }
 
         return ("", "#7c5cff", "#00d4ff", "#a855f7");

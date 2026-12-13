@@ -54,6 +54,7 @@ public sealed class TunnelService : IDisposable
         Stop();
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
+        string lang = settings.Language;
 
         try
         {
@@ -64,23 +65,29 @@ public sealed class TunnelService : IDisposable
             }
             if (provider == "ssh")
             {
-                await StartSshTunnelAsync(localPort, ct);
+                await StartSshTunnelAsync(localPort, lang, ct);
                 return;
             }
 
             if (!File.Exists(_cloudflaredPath))
             {
-                SetState("downloading", "cloudflared", "", "", "Скачивание cloudflared (~35 МБ) для безопасного туннеля…");
-                bool ok = await DownloadCloudflaredAsync(ct);
+                SetState("downloading", "cloudflared", "", "",
+                    AppStrings.T(lang,
+                        "Скачивание cloudflared (~35 МБ) для безопасного туннеля…",
+                        "Downloading cloudflared (~35 MB) for secure tunnel…"));
+                bool ok = await DownloadCloudflaredAsync(lang, ct);
                 if (!ok)
                 {
-                    SetState("starting", "ssh", "", "", "Переключение на встроенный SSH-туннель…");
-                    await StartSshTunnelAsync(localPort, ct);
+                    SetState("starting", "ssh", "", "",
+                        AppStrings.T(lang,
+                            "Переключение на встроенный SSH-туннель…",
+                            "Switching to built-in SSH tunnel…"));
+                    await StartSshTunnelAsync(localPort, lang, ct);
                     return;
                 }
             }
 
-            await StartCloudflaredAsync(localPort, ct);
+            await StartCloudflaredAsync(localPort, lang, ct);
         }
         catch (OperationCanceledException)
         {
@@ -88,7 +95,8 @@ public sealed class TunnelService : IDisposable
         }
         catch (Exception ex)
         {
-            SetState("error", provider, "", "", $"Ошибка туннеля: {ex.Message}");
+            SetState("error", provider, "", "",
+                AppStrings.T(lang, $"Ошибка туннеля: {ex.Message}", $"Tunnel error: {ex.Message}"));
         }
     }
 
@@ -102,16 +110,17 @@ public sealed class TunnelService : IDisposable
 
     private async Task StartFrpTunnelAsync(int localPort, OverlaySettings s, CancellationToken ct)
     {
+        string lang = s.Language;
         string exe = (s.FrpExePath ?? "").Trim();
         string cfg = (s.FrpConfigPath ?? "").Trim();
         if (!File.Exists(exe))
         {
-            SetState("error", "frp", "", "", $"Не найден frpc.exe: {exe}");
+            SetState("error", "frp", "", "", AppStrings.T(lang, $"Не найден frpc.exe: {exe}", $"frpc.exe not found: {exe}"));
             return;
         }
         if (!File.Exists(cfg))
         {
-            SetState("error", "frp", "", "", $"Не найден конфиг FRP: {cfg}");
+            SetState("error", "frp", "", "", AppStrings.T(lang, $"Не найден конфиг FRP: {cfg}", $"FRP config not found: {cfg}"));
             return;
         }
 
@@ -126,7 +135,10 @@ public sealed class TunnelService : IDisposable
 
         string pulseToml = Path.Combine(_appDataDir, "frpc_pulse.toml");
         await File.WriteAllTextAsync(pulseToml, built.Toml, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct);
-        SetState("starting", "frp", "", "", $"Запуск FRP туннеля → {built.PublicHost}:{built.RemotePort}…");
+        SetState("starting", "frp", "", "",
+            AppStrings.T(lang,
+                $"Запуск FRP туннеля → {built.PublicHost}:{built.RemotePort}…",
+                $"Starting FRP tunnel → {built.PublicHost}:{built.RemotePort}…"));
 
         var psi = new ProcessStartInfo
         {
@@ -144,7 +156,7 @@ public sealed class TunnelService : IDisposable
 
         if (!proc.Start())
         {
-            SetState("error", "frp", "", "", "Не удалось запустить frpc.exe.");
+            SetState("error", "frp", "", "", AppStrings.T(lang, "Не удалось запустить frpc.exe.", "Failed to start frpc.exe."));
             return;
         }
 
@@ -161,30 +173,42 @@ public sealed class TunnelService : IDisposable
 
             if (line.Contains("start proxy success", StringComparison.OrdinalIgnoreCase))
             {
-                SetState("connected", "frp", httpUrl, wsUrl, $"FRP туннель активен ({built.PublicHost}:{built.RemotePort})");
+                SetState("connected", "frp", httpUrl, wsUrl,
+                    AppStrings.T(lang,
+                        $"FRP туннель активен ({built.PublicHost}:{built.RemotePort})",
+                        $"FRP tunnel active ({built.PublicHost}:{built.RemotePort})"));
             }
             else if (line.Contains("port already used", StringComparison.OrdinalIgnoreCase))
             {
-                SetState("error", "frp", "", "", $"Порт {built.RemotePort} уже занят на FRP-сервере. Укажите другой внешний порт.");
+                SetState("error", "frp", "", "",
+                    AppStrings.T(lang,
+                        $"Порт {built.RemotePort} уже занят на FRP-сервере. Укажите другой внешний порт.",
+                        $"Port {built.RemotePort} is already in use on the FRP server. Specify another remote port."));
             }
             else if (line.Contains("already exists", StringComparison.OrdinalIgnoreCase))
             {
-                SetState("error", "frp", "", "", $"Прокси для порта {built.RemotePort} уже зарегистрирован на FRP-сервере.");
+                SetState("error", "frp", "", "",
+                    AppStrings.T(lang,
+                        $"Прокси для порта {built.RemotePort} уже зарегистрирован на FRP-сервере.",
+                        $"Proxy for port {built.RemotePort} is already registered on the FRP server."));
             }
             else if (line.Contains("login to server failed", StringComparison.OrdinalIgnoreCase) ||
                      line.Contains("authorization failed", StringComparison.OrdinalIgnoreCase) ||
                      line.Contains("token in login", StringComparison.OrdinalIgnoreCase))
             {
-                SetState("error", "frp", "", "", $"Ошибка авторизации/подключения к FRP: {line}");
+                SetState("error", "frp", "", "",
+                    AppStrings.T(lang,
+                        $"Ошибка авторизации/подключения к FRP: {line}",
+                        $"FRP authentication/connection error: {line}"));
             }
         }
 
         var outTask = ReadStreamAsync(proc.StandardOutput, OnLine, ct);
         var errTask = ReadStreamAsync(proc.StandardError, OnLine, ct);
-        _ = MonitorFrpProcessAsync(proc, outTask, errTask, () => lastLine, ct);
+        _ = MonitorFrpProcessAsync(proc, outTask, errTask, () => lastLine, lang, ct);
     }
 
-    private async Task MonitorFrpProcessAsync(Process proc, Task outTask, Task errTask, Func<string> getLastLine, CancellationToken ct)
+    private async Task MonitorFrpProcessAsync(Process proc, Task outTask, Task errTask, Func<string> getLastLine, string lang, CancellationToken ct)
     {
         try
         {
@@ -194,8 +218,8 @@ public sealed class TunnelService : IDisposable
             {
                 string detail = getLastLine();
                 string msg = string.IsNullOrWhiteSpace(detail)
-                    ? $"frpc.exe завершился (код {proc.ExitCode})."
-                    : $"frpc.exe завершился: {detail}";
+                    ? AppStrings.T(lang, $"frpc.exe завершился (код {proc.ExitCode}).", $"frpc.exe exited (code {proc.ExitCode}).")
+                    : AppStrings.T(lang, $"frpc.exe завершился: {detail}", $"frpc.exe exited: {detail}");
                 SetState("error", "frp", "", "", msg);
             }
         }
@@ -210,6 +234,7 @@ public sealed class TunnelService : IDisposable
     internal static (string Toml, string PublicHost, int RemotePort, string Error) BuildIsolatedFrpToml(
         string raw, bool isIni, int localPort, OverlaySettings s, int? overrideRemotePort, string proxyPrefix)
     {
+        string lang = s.Language;
         int defaultRemote = s.FrpRemotePort is >= 1 and <= 65535 ? s.FrpRemotePort : localPort;
         int remotePort = overrideRemotePort is >= 1 and <= 65535 ? overrideRemotePort.Value : defaultRemote;
 
@@ -218,13 +243,15 @@ public sealed class TunnelService : IDisposable
             var mAddr = Regex.Match(raw, @"^\s*serverAddr\s*=\s*[""']([^""']+)[""']", RegexOptions.Multiline);
             string addr = mAddr.Success ? mAddr.Groups[1].Value.Trim() : "";
             if (string.IsNullOrWhiteSpace(addr))
-                return ("", "", remotePort, "В конфиге FRP не найден serverAddr.");
+                return ("", "", remotePort, AppStrings.T(lang, "В конфиге FRP не найден serverAddr.", "serverAddr not found in FRP config."));
 
             // Detect port clash with user's existing Minecraft/other proxies in frpc.toml
             if (Regex.IsMatch(raw, $@"^\s*remotePort\s*=\s*{remotePort}\b", RegexOptions.Multiline))
             {
                 return ("", "", remotePort,
-                    $"Порт {remotePort} уже используется в основном frpc.toml (например, Minecraft). Укажите свободный внешний порт для Джем-комнаты (по умолчанию 38451).");
+                    AppStrings.T(lang,
+                        $"Порт {remotePort} уже используется в основном frpc.toml (например, Minecraft). Укажите свободный внешний порт для Джем-комнаты (по умолчанию 38451).",
+                        $"Port {remotePort} is already used in main frpc.toml (e.g. Minecraft). Specify a free remote port for Jam Room (default 38451)."));
             }
 
             // Preserve all global/client/auth/transport/user TOML headers before [[proxies]] / [[visitors]],
@@ -277,12 +304,14 @@ public sealed class TunnelService : IDisposable
             var mAddr = Regex.Match(raw, @"^\s*server_addr\s*=\s*([^\r\n#;]+)", RegexOptions.Multiline);
             string addr = mAddr.Success ? mAddr.Groups[1].Value.Trim().Trim('"', '\'') : "";
             if (string.IsNullOrWhiteSpace(addr))
-                return ("", "", remotePort, "В конфиге frpc.ini не найден server_addr.");
+                return ("", "", remotePort, AppStrings.T(lang, "В конфиге frpc.ini не найден server_addr.", "server_addr not found in frpc.ini."));
 
             if (Regex.IsMatch(raw, $@"^\s*remote_port\s*=\s*{remotePort}\b", RegexOptions.Multiline))
             {
                 return ("", "", remotePort,
-                    $"Порт {remotePort} уже используется в основном frpc.ini. Укажите свободный внешний порт (по умолчанию 38451).");
+                    AppStrings.T(lang,
+                        $"Порт {remotePort} уже используется в основном frpc.ini. Укажите свободный внешний порт (по умолчанию 38451).",
+                        $"Port {remotePort} is already used in main frpc.ini. Specify a free remote port (default 38451)."));
             }
 
             int port = 7000;
@@ -320,7 +349,7 @@ public sealed class TunnelService : IDisposable
         }
     }
 
-    private async Task<bool> DownloadCloudflaredAsync(CancellationToken ct)
+    private async Task<bool> DownloadCloudflaredAsync(string lang, CancellationToken ct)
     {
         string tmp = _cloudflaredPath + ".tmp";
         try
@@ -346,8 +375,8 @@ public sealed class TunnelService : IDisposable
                         lastUi = DateTime.UtcNow;
                         double mb = readTotal / (1024.0 * 1024.0);
                         string msg = total > 0
-                            ? $"Скачивание cloudflared: {mb:F1} / {total / (1024.0 * 1024.0):F1} МБ"
-                            : $"Скачивание cloudflared: {mb:F1} МБ";
+                            ? AppStrings.T(lang, $"Скачивание cloudflared: {mb:F1} / {total / (1024.0 * 1024.0):F1} МБ", $"Downloading cloudflared: {mb:F1} / {total / (1024.0 * 1024.0):F1} MB")
+                            : AppStrings.T(lang, $"Скачивание cloudflared: {mb:F1} МБ", $"Downloading cloudflared: {mb:F1} MB");
                         SetState("downloading", "cloudflared", "", "", msg);
                     }
                 }
@@ -363,9 +392,10 @@ public sealed class TunnelService : IDisposable
         }
     }
 
-    private async Task StartCloudflaredAsync(int localPort, CancellationToken ct)
+    private async Task StartCloudflaredAsync(int localPort, string lang, CancellationToken ct)
     {
-        SetState("starting", "cloudflared", "", "", "Подключение к Cloudflare Quick Tunnel…");
+        SetState("starting", "cloudflared", "", "",
+            AppStrings.T(lang, "Подключение к Cloudflare Quick Tunnel…", "Connecting to Cloudflare Quick Tunnel…"));
 
         var psi = new ProcessStartInfo
         {
@@ -382,12 +412,12 @@ public sealed class TunnelService : IDisposable
         proc.Exited += (_, _) =>
         {
             if (_proc == proc && State.Status != "idle")
-                SetState("error", "cloudflared", "", "", "Туннель закрылся.");
+                SetState("error", "cloudflared", "", "", AppStrings.T(lang, "Туннель закрылся.", "Tunnel closed."));
         };
 
         if (!proc.Start())
         {
-            SetState("error", "cloudflared", "", "", "Не удалось запустить cloudflared.");
+            SetState("error", "cloudflared", "", "", AppStrings.T(lang, "Не удалось запустить cloudflared.", "Failed to start cloudflared."));
             return;
         }
 
@@ -399,7 +429,8 @@ public sealed class TunnelService : IDisposable
             {
                 string httpUrl = m.Value.TrimEnd('/');
                 string wsUrl = "wss://" + httpUrl["https://".Length..] + "/jam";
-                SetState("connected", "cloudflared", httpUrl, wsUrl, "Публичный доступ активен (Cloudflare)");
+                SetState("connected", "cloudflared", httpUrl, wsUrl,
+                    AppStrings.T(lang, "Публичный доступ активен (Cloudflare)", "Public URL active (Cloudflare)"));
             }
         }
 
@@ -408,9 +439,10 @@ public sealed class TunnelService : IDisposable
         await Task.Delay(1, ct);
     }
 
-    private async Task StartSshTunnelAsync(int localPort, CancellationToken ct)
+    private async Task StartSshTunnelAsync(int localPort, string lang, CancellationToken ct)
     {
-        SetState("starting", "ssh", "", "", "Подключение через SSH-туннель (localhost.run)…");
+        SetState("starting", "ssh", "", "",
+            AppStrings.T(lang, "Подключение через SSH-туннель (localhost.run)…", "Connecting via SSH tunnel (localhost.run)…"));
 
         var psi = new ProcessStartInfo
         {
@@ -427,12 +459,12 @@ public sealed class TunnelService : IDisposable
         proc.Exited += (_, _) =>
         {
             if (_proc == proc && State.Status != "idle")
-                SetState("error", "ssh", "", "", "SSH-туннель закрылся.");
+                SetState("error", "ssh", "", "", AppStrings.T(lang, "SSH-туннель закрылся.", "SSH tunnel closed."));
         };
 
         if (!proc.Start())
         {
-            SetState("error", "ssh", "", "", "Не удалось запустить ssh.exe.");
+            SetState("error", "ssh", "", "", AppStrings.T(lang, "Не удалось запустить ssh.exe.", "Failed to start ssh.exe."));
             return;
         }
 
@@ -444,7 +476,8 @@ public sealed class TunnelService : IDisposable
             {
                 string httpUrl = m.Value.TrimEnd('/');
                 string wsUrl = "wss://" + httpUrl["https://".Length..] + "/jam";
-                SetState("connected", "ssh", httpUrl, wsUrl, "Публичный доступ активен (localhost.run)");
+                SetState("connected", "ssh", httpUrl, wsUrl,
+                    AppStrings.T(lang, "Публичный доступ активен (localhost.run)", "Public URL active (localhost.run)"));
             }
         }
 

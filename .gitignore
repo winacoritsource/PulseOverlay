@@ -1,0 +1,32 @@
+# .NET / Visual Studio build outputs
+bin/
+obj/
+publish/
+.vs/
+*.user
+*.suo
+*.pdb
+*.cache
+*.log
+
+# Compiled binaries & archives (attach standalone builds to GitHub Releases)
+PulseOverlay/
+*.exe
+*.zip
+!browser-extension/pulseoverlay-chrome.zip
+*.rar
+*.7z
+
+# Python / PyInstaller (shazam_worker build artifacts)
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+
+# Local user runtime files
+settings.json
+frpc_pulse.toml
+OverlayWebView/
+PlayerProfile/
+lyrics_cache/
